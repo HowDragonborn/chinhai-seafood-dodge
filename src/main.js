@@ -36,14 +36,14 @@ const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerH
 function applyBaseCameraLayout() {
   const aspect = window.innerWidth / Math.max(1, window.innerHeight);
   if (aspect < 0.85) {
-    camera.fov = 66;
-    camera.position.set(0, 10.6, 18.8);
+    camera.fov = 64;
+    camera.position.set(0, 12.6, 20.6);
   } else {
-    camera.fov = 54;
-    camera.position.set(0, 9.2, 15.6);
+    camera.fov = 52;
+    camera.position.set(0, 10.6, 17.6);
   }
   camera.updateProjectionMatrix();
-  camera.lookAt(0, 3.25, -2.8);
+  camera.lookAt(0, 2.7, -1.6);
 }
 applyBaseCameraLayout();
 
@@ -476,26 +476,31 @@ function animate(now) {
     playerModel.group.rotation.y = Math.atan2(vx, vz);
     playerModel.anim.update(dt, time, { speed: Math.hypot(vx, vz) });
 
-    // All 4 front raiders + 5 back crowd drooling eagerly over the tank!
+    // All 8 active 3-side raiders + 3 crowd drooling eagerly & chatting comic bubbles!
     dinerSquad.diners.forEach((d, i) => {
       d.setToolVisible(true);
       d.setMood(2, Math.sin(time * 2.4 + i * 1.1) > 0.86 ? 0.85 : 0);
       d.setPose({
         x: d.baseX,
-        leanForward: 0.12 + Math.sin(time * 2.6 + i * 1.2) * 0.04,
-        twistY: Math.sin(time * 0.9 + i) * 0.08,
-        bobY: Math.sin(time * 3.1 + i * 1.5) * 0.08,
+        z: d.baseZ,
+        leanForward: 0.10 + Math.sin(time * 2.6 + i * 1.2) * 0.04,
+        twistY: Math.sin(time * 0.9 + i) * 0.06,
+        bobY: Math.sin(time * 3.1 + i * 1.5) * 0.07,
       });
-      d.parts.headPivot.rotation.y = Math.max(-0.38, Math.min(0.38, (px - d.baseX) * 0.06));
-      const restY = d.toolType === 'tongs' ? 3.2 : 4.0;
-      const restZ = d.toolType === 'tongs' ? -2.45 : -2.05;
-      d.syncTool(new THREE.Vector3(d.baseX, restY + Math.sin(time * 2.8 + i * 1.5) * 0.16, restZ), 0.45 + Math.abs(Math.sin(time * 3.8 + i)) * 0.35);
+      const bob = Math.sin(time * 2.8 + i * 1.5) * 0.16;
+      let restPos;
+      if (d.side === 'left') restPos = new THREE.Vector3(d.baseX + 3.6, (d.toolType === 'tongs' ? 3.1 : 3.9) + bob, d.baseZ);
+      else if (d.side === 'right') restPos = new THREE.Vector3(d.baseX - 3.6, (d.toolType === 'tongs' ? 3.1 : 3.9) + bob, d.baseZ);
+      else restPos = new THREE.Vector3(d.baseX, (d.toolType === 'tongs' ? 3.1 : 3.9) + bob, d.baseZ + 3.7);
+      d.syncTool(restPos, 0.45 + Math.abs(Math.sin(time * 3.8 + i)) * 0.35);
       d.updateDrool(time + i * 0.7, false);
     });
     dinerSquad.updateCrowd(dt, time, 2, false);
+    dinerSquad.updateIdleChatter(dt, true);
+    dinerSquad.updateAllBubbles(dt);
 
-    camera.position.x = Math.sin(time * 0.32) * 0.5;
-    camera.lookAt(0, 3.25, -2.8);
+    camera.position.x = Math.sin(time * 0.32) * 0.45;
+    camera.lookAt(0, 2.7, -1.6);
   } else if (gameState === 'PLAYING') {
     elapsed += dt;
 
@@ -558,14 +563,16 @@ function animate(now) {
     chefAI.update(dt, time, player, elapsed);
     dinerSquad.diners.forEach((d, i) => d.updateDrool(time + i * 0.65, false));
     dinerSquad.updateCrowd(dt, time, chefAI.phase, false);
+    dinerSquad.updateIdleChatter(dt, false);
+    dinerSquad.updateAllBubbles(dt);
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const baseZ = aspect < 0.85 ? 18.8 : 15.6;
-    const baseY = aspect < 0.85 ? 10.6 : 9.2;
-    camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.pos.x * 0.12, dt * 4);
+    const baseZ = aspect < 0.85 ? 20.6 : 17.6;
+    const baseY = aspect < 0.85 ? 12.6 : 10.6;
+    camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.pos.x * 0.1, dt * 4);
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, baseY, dt * 4);
     camera.position.z = THREE.MathUtils.lerp(camera.position.z, baseZ + player.pos.z * 0.08, dt * 4);
-    camera.lookAt(player.pos.x * 0.08, 3.25, -2.8);
+    camera.lookAt(player.pos.x * 0.08, 2.7, -1.6);
 
     const remaining = aiManager.getAliveCount();
     const dashReadyRatio = 1 - player.dashCooldown / player.dashCooldownMax;
@@ -584,6 +591,7 @@ function animate(now) {
     const isWin = gameState === 'WIN_CUTSCENE';
     dinerSquad.diners.forEach((d, i) => d.updateDrool(time + i * 0.6, isWin));
     dinerSquad.updateCrowd(dt, time, 4, isWin);
+    dinerSquad.updateAllBubbles(dt);
     cutscenes.update(dt, time);
   }
 

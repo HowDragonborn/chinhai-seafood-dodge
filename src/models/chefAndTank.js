@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildDinerSquad } from './dinerFactory.js';
+import { buildVoxelDinerSquad } from './voxelDinerFactory.js';
 
 export const TANK = {
   W: 14.4,
@@ -326,16 +326,16 @@ export function createChinhaiTank() {
     group.add(lantern);
   });
 
-  // Right-side green plastic catch basket on side counter
+  // Right-back green plastic catch basket on corner counter (clear of right-side flankers!)
   const sideCounter = new THREE.Mesh(
-    new THREE.BoxGeometry(3.2, 2.2, 3.6),
+    new THREE.BoxGeometry(2.6, 2.2, 2.8),
     new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.55 })
   );
-  sideCounter.position.set(8.9, 1.1, -2.8);
+  sideCounter.position.set(9.55, 1.1, -6.2);
   group.add(sideCounter);
 
   const catchBasket = new THREE.Group();
-  catchBasket.position.set(8.7, 2.25, -2.8);
+  catchBasket.position.set(9.5, 2.25, -6.2);
   const basketMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.48, metalness: 0.06, side: THREE.DoubleSide });
   const bFloor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 2.4), basketMat);
   catchBasket.add(bFloor);
@@ -747,7 +747,7 @@ export function createChefBoss() {
 }
 
 export function createDinerSquad() {
-  return buildDinerSquad(createScoopNet, createSeafoodTongs);
+  return buildVoxelDinerSquad(createScoopNet, createSeafoodTongs);
 }
 
 /**

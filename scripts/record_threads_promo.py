@@ -96,8 +96,8 @@ def main() -> None:
             switched_dish = False
             last_dash = 0.0
 
-            # Active play + intentional defeat choreography (cap 26s total wall safety)
-            while time.monotonic() - play_start < 26.0:
+            # Active play + intentional defeat choreography (cap 34s wall safety)
+            while time.monotonic() - play_start < 34.0:
                 snap = page.evaluate("() => window.__promoApi ? window.__promoApi.getSnapshot() : null")
                 if not snap:
                     time.sleep(0.08)
@@ -111,8 +111,8 @@ def main() -> None:
                     px, pz = snap["player"]["x"], snap["player"]["z"]
                     warnings = snap["warnings"]
 
-                    # Start seeking defeat after ~9.5s of lively dodging
-                    if not want_lose and play_t >= 9.5:
+                    # Start seeking defeat after ~7.5s (or earlier once >=1 companion scooped & >=5.5s!)
+                    if not want_lose and (play_t >= 7.5 or (play_t >= 5.5 and snap["remaining"] < 19)):
                         want_lose = True
                         page.evaluate("() => window.__promoApi.forceNextLoseDish(1)")
                         print(f"[promo] t={play_t:.1f}s (rem={snap['remaining']}) -> seeking red circle to get cooked into Dish 1!")
@@ -159,14 +159,14 @@ def main() -> None:
                             lose_started_at = now
                             print(f"[promo] REAL DEFEAT TRIGGERED at play_t={play_t:.1f}s!")
                         lose_t = now - lose_started_at
-                        # After ~4.6s showing Dish 1 (鴛鴦打邊爐) + lose card, click switch button for bonus teaser!
-                        if not switched_dish and lose_t >= 4.6:
+                        # After ~4.4s showing Dish 1 (鴛鴦打邊爐) + lose card, click switch button for bonus teaser!
+                        if not switched_dish and lose_t >= 4.4:
                             btn = page.query_selector("#btn-switch-dish")
                             if btn:
                                 btn.click()
                                 switched_dish = True
                                 print("[promo] Switched dish preview -> Dish 2 (蒜蓉開邊蒸大頭蝦)!")
-                        if lose_t >= 7.0:
+                        if lose_t >= 6.8:
                             break
                     elif state == "WIN_CUTSCENE":
                         print("[promo] Unexpected win cutscene, breaking.")
@@ -203,27 +203,40 @@ def main() -> None:
         )
         print(f"[promo] Raw video duration: {v_dur:.2f}s")
 
-        # Mux with FFmpeg: delay audio by click_offset? Wait: recorder started at unlock() on click!
-        # Let's check audio duration and align it cleanly from click_offset.
+        # Convert WebM audio -> WAV first (MediaRecorder WebM lacks duration header -> 'N/A' in ffprobe!)
+        wav_path = tmp_dir / "audio.wav"
         if audio_path.exists() and audio_path.stat().st_size > 1024:
+            conv = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(audio_path), "-ac", "2", "-ar", "44100", str(wav_path)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            if conv.returncode != 0:
+                print("[promo] WARN audio.webm->wav failed:", conv.stderr[-600:])
+
+        # Trim slow initial load while keeping ~1.4s of title screen before Start click
+        trim_start = max(0.0, click_offset - 1.4)
+        out_dur = max(4.0, v_dur - trim_start)
+
+        if wav_path.exists() and wav_path.stat().st_size > 4096:
             a_dur = float(
                 subprocess.check_output(
-                    ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(audio_path)],
+                    ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(wav_path)],
                     text=True,
                 ).strip()
             )
-            delay_ms = max(0, int(round((v_dur - a_dur) * 1000)))
-            print(f"[promo] Raw audio duration: {a_dur:.2f}s -> aligning audio with adelay={delay_ms}ms")
-            # Trim only tiny initial load blank if > 0.3s while keeping full title screen
+            # Align audio end with video end (audio starts on click, ~1.4s into trimmed clip!)
+            delay_ms = max(0, int(round((out_dur - a_dur) * 1000)))
+            print(f"[promo] WAV audio duration: {a_dur:.2f}s | trimmed video: {trim_start:.2f}s..{v_dur:.2f}s ({out_dur:.2f}s) | adelay={delay_ms}ms")
             cmd = [
                 "ffmpeg", "-y",
+                "-ss", f"{trim_start:.3f}",
                 "-i", str(vid_path),
-                "-i", str(audio_path),
+                "-i", str(wav_path),
                 "-filter_complex",
                 f"[1:a]adelay={delay_ms}|{delay_ms},volume=1.35,alimiter=limit=0.92:level=disabled,apad[aout]",
                 "-map", "0:v:0",
                 "-map", "[aout]",
-                "-t", f"{v_dur:.3f}",
+                "-t", f"{out_dur:.3f}",
                 "-c:v", "libx264",
                 "-preset", "medium",
                 "-crf", "19",
@@ -239,7 +252,9 @@ def main() -> None:
         else:
             cmd = [
                 "ffmpeg", "-y",
+                "-ss", f"{trim_start:.3f}",
                 "-i", str(vid_path),
+                "-t", f"{out_dur:.3f}",
                 "-c:v", "libx264",
                 "-preset", "medium",
                 "-crf", "19",
@@ -257,14 +272,14 @@ def main() -> None:
         mb = OUT_MP4.stat().st_size / (1024 * 1024)
         print(f"[promo] SUCCESS -> {OUT_MP4} ({mb:.2f} MB)")
 
-        # Generate 6-frame QA contact sheet (3x2 grid)
+        # Generate 6-frame QA contact sheet (3x2 grid) from trimmed final MP4
         timestamps = [
-            max(0.5, click_offset * 0.6),
-            click_offset + 2.5,
-            click_offset + 6.8,
-            max(0.0, v_dur - 6.6),
-            max(0.0, v_dur - 3.6),
-            max(0.0, v_dur - 0.8),
+            0.6,
+            min(out_dur - 1.0, 3.8),
+            min(out_dur - 1.0, 7.6),
+            max(0.0, out_dur - 6.6),
+            max(0.0, out_dur - 3.6),
+            max(0.0, out_dur - 0.8),
         ]
         labels = ["1_Title", "2_Dodge", "3_Scooping", "4_CaughtLift", "5_HotpotLose", "6_DishSwitch"]
         frames = []

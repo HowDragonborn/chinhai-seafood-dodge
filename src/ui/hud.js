@@ -96,7 +96,7 @@ export class GameHUD {
           <h1 class="title-main">千海大逃亡：撈擊水產</h1>
           <p class="title-sub">
             你轉生成為池入面最肥美嘅<strong>爆膏大頭蝦</strong>！<br>
-            撐足 <strong>45 秒</strong>喺 <strong>4 位貪心放題食客</strong>手下逃生，等 ${TOTAL_AI_COUNT} 隻同伴被撈光就<strong>一挑四 KO 全場</strong>；中招即刻變料理！
+            撐足 <strong>45 秒</strong>喺 <strong>上左右 3 面貪心方塊人食客</strong>圍池包抄下逃生，等 ${TOTAL_AI_COUNT} 隻同伴被撈光就<strong>橫掃全場 KO</strong>！
           </p>
           <div class="title-actions">
             <button id="btn-start" class="btn-primary" type="button">🦐 落池逃亡！</button>
@@ -239,9 +239,9 @@ export class GameHUD {
     this.resultOverlay.classList.remove('hidden');
     this.resultOverlay.innerHTML = `
       <div class="result-card win">
-        <div class="result-tag">VICTORY · 一挑四橫掃全場</div>
+        <div class="result-tag">VICTORY · 橫掃三面全場食客</div>
         <div class="result-title">海鮮槽霸主 · 爆膏大頭蝦</div>
-        <div class="result-comment">環保袋師奶、大金鏈阿叔、LIVE 港女同回本仔全部被你 KO 飛天！今日放題蝦界傳說！</div>
+        <div class="result-comment">上左右 11 位垂涎三尺方塊人食客全部被你 KO 飛天！環保袋同大金鏈飛滿天花板！</div>
         <div class="result-metrics">
           <div class="metric-box">通關時間<strong>${stats.elapsed.toFixed(1)}s</strong></div>
           <div class="metric-box">極限擦網<strong>${stats.nearMisses} 次</strong></div>
