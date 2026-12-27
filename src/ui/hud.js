@@ -90,13 +90,13 @@ export class GameHUD {
       <button id="mobile-dash-btn" class="hidden" type="button">彈跳<br>DASH</button>
       <div id="joystick-base"><div id="joystick-knob"></div></div>
 
-      <div id="title-screen">
+    <div id="title-screen">
         <div class="title-panel">
           <div class="title-kicker">香港千海水產 × 斬擊豆腐</div>
           <h1 class="title-main">千海大逃亡：撈擊水產</h1>
           <p class="title-sub">
             你轉生成為池入面最肥美嘅<strong>爆膏大頭蝦</strong>！<br>
-            撐足 <strong>45 秒</strong>等其餘 ${TOTAL_AI_COUNT} 隻同伴全部被撈光，就<strong>飛出水面 KO 大廚</strong>；中招就即刻<strong>落鍋變料理</strong>！
+            撐足 <strong>45 秒</strong>喺 <strong>4 位貪心放題食客</strong>手下逃生，等 ${TOTAL_AI_COUNT} 隻同伴被撈光就<strong>一挑四 KO 全場</strong>；中招即刻變料理！
           </p>
           <div class="title-actions">
             <button id="btn-start" class="btn-primary" type="button">🦐 落池逃亡！</button>
@@ -239,9 +239,9 @@ export class GameHUD {
     this.resultOverlay.classList.remove('hidden');
     this.resultOverlay.innerHTML = `
       <div class="result-card win">
-        <div class="result-tag">VICTORY · 反殺千海大廚</div>
+        <div class="result-tag">VICTORY · 一挑四橫掃全場</div>
         <div class="result-title">海鮮槽霸主 · 爆膏大頭蝦</div>
-        <div class="result-comment">其餘 ${TOTAL_AI_COUNT} 隻水產全部入籃，唯有你飛出水面一鉗 KO 大廚！今日放題免單！</div>
+        <div class="result-comment">環保袋師奶、大金鏈阿叔、LIVE 港女同回本仔全部被你 KO 飛天！今日放題蝦界傳說！</div>
         <div class="result-metrics">
           <div class="metric-box">通關時間<strong>${stats.elapsed.toFixed(1)}s</strong></div>
           <div class="metric-box">極限擦網<strong>${stats.nearMisses} 次</strong></div>
@@ -259,19 +259,21 @@ export class GameHUD {
     const shareBtn = this.resultOverlay.querySelector('#btn-threads-share');
     shareBtn.addEventListener('click', () => {
       const shareUrl = getShareUrl();
-      const text = `我喺《千海大逃亡》做爆膏大頭蝦撐足 ${Math.round(TOTAL_SURVIVAL_SEC)} 秒（極限擦網 ${stats.nearMisses} 次），捱到全池 19 隻同伴被撈光成功飛出水面 KO 大廚！🦐🥊🏆\n你撐唔撐到最後？即刻落池試玩👇\n${shareUrl}`;
+      const text = `我喺《千海大逃亡》做爆膏大頭蝦撐足 ${Math.round(TOTAL_SURVIVAL_SEC)} 秒（極限擦網 ${stats.nearMisses} 次），捱到全池 19 隻同伴被撈光成功一挑四 KO 全場千海食客！🦐🥊🏆\n你撐唔撐到最後？即刻落池試玩👇\n${shareUrl}`;
       shareToThreads(text, shareBtn);
     });
   }
 
-  showLoseResult(dishIdx, stats) {
+  showLoseResult(dishIdx, stats, diner = null) {
     const info = DISH_INFO[dishIdx] || DISH_INFO[0];
+    const dinerName = diner?.name || '掃貨環保袋師奶';
+    const dinerComment = diner?.catchLine || info.comment;
     this.resultOverlay.classList.remove('hidden');
     this.resultOverlay.innerHTML = `
       <div class="result-card lose">
-        <div class="result-tag">已入鍋 · ${info.tag}</div>
+        <div class="result-tag">被「${dinerName}」撈走 · ${info.tag}</div>
         <div class="result-title">變成「${info.name}」</div>
-        <div class="result-comment">${info.comment}</div>
+        <div class="result-comment">${dinerComment}</div>
         <div class="result-metrics">
           <div class="metric-box">撐住時間<strong>${stats.elapsed.toFixed(1)}s</strong></div>
           <div class="metric-box">同伴剩餘<strong>${stats.remaining} 隻</strong></div>
@@ -294,7 +296,7 @@ export class GameHUD {
     shareBtn.addEventListener('click', () => {
       const shareUrl = getShareUrl();
       const remainSec = Math.max(0, TOTAL_SURVIVAL_SEC - stats.elapsed).toFixed(1);
-      const text = `我喺《千海大逃亡》撐咗 ${stats.elapsed.toFixed(1)} 秒，仲差 ${remainSec} 秒（剩 ${stats.remaining} 隻同伴）就反殺，結果中招變咗「${info.name}」😭🦐🍲\n你撐唔撐到打敗大廚？即刻落池試玩👇\n${shareUrl}`;
+      const text = `我喺《千海大逃亡》撐咗 ${stats.elapsed.toFixed(1)} 秒，仲差 ${remainSec} 秒就反殺，結果被【${dinerName}】撈走變咗「${info.name}」😭🦐🍲\n你撐唔撐到一挑四打敗全場食客？即刻落池試玩👇\n${shareUrl}`;
       shareToThreads(text, shareBtn);
     });
   }

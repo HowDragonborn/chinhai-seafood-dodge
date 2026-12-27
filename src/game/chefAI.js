@@ -27,31 +27,39 @@ function makeSweepArrowTexture() {
 export const TOTAL_SURVIVAL_SEC = 45.0;
 
 export const PHASE_META = {
-  1: { name: '階段一 · 熱身單網撈', color: '#38bdf8' },
-  2: { name: '階段二 · 鐵夾連擊', color: '#facc15' },
-  3: { name: '階段三 · 雙手＋橫掃大網', color: '#fb923c' },
-  4: { name: '階段四 · 最後 10 秒殺紅眼！', color: '#ef4444' },
+  1: { name: '階段一 · 食客剛入座試撈', color: '#38bdf8' },
+  2: { name: '階段二 · 全員衝出搶大頭蝦', color: '#facc15' },
+  3: { name: '階段三 · 師奶環保袋橫掃千軍', color: '#fb923c' },
+  4: { name: '階段四 · 最後 10 秒截單狂掃！', color: '#ef4444' },
 };
 
 export class ChefAIDirector {
-  constructor(scene, chef, net, tongs, audio, aiManager, callbacks = {}) {
+  constructor(scene, dinerSquad, audio, aiManager, callbacks = {}) {
     this.scene = scene;
-    this.chef = chef;
-    this.net = net;
-    this.tongs = tongs;
+    this.squad = dinerSquad;
+    this.diners = dinerSquad.diners;
     this.audio = audio;
     this.aiManager = aiManager;
-    this.cb = callbacks; // { onPlayerCaught, onNearMiss, onCrittersScooped, onPhaseChange }
+    this.cb = callbacks; // { onPlayerCaught(type, diner), onNearMiss(), onCrittersScooped(caught, diner), onPhaseChange(p) }
 
     this.arrowTex = makeSweepArrowTexture();
     this.attacks = [];
     this.splashRings = [];
     this.phase = 1;
-    this.waveTimer = 1.0;
+    this.waveTimer = 0.7;
     this.active = false;
     this.flashTimer = 0;
 
-    // Reusable secondary tool clone for dual-net / multi-tong strikes
+    // Per-diner live pose targets
+    this.dinerState = this.diners.map((d) => ({
+      x: d.baseX,
+      lean: 0.04,
+      twist: 0,
+      toolPos: new THREE.Vector3(d.baseX, d.toolType === 'tongs' ? 3.25 : 4.05, d.toolType === 'tongs' ? -2.4 : -2.1),
+      tongOpen: 0.55,
+      flash: 0,
+    }));
+
     this.warningGroup = new THREE.Group();
     this.scene.add(this.warningGroup);
   }
@@ -77,22 +85,49 @@ export class ChefAIDirector {
     return Math.min(budget, elapsed >= 43.0 ? alive : Math.min(2, defaultMax));
   }
 
+  _isDinerBusy(dinerIdx) {
+    return this.attacks.some((a) => a.dinerIdx === dinerIdx);
+  }
+
+  _pickIdleDiner(toolType, targetX) {
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < this.diners.length; i++) {
+      const d = this.diners[i];
+      if (d.toolType !== toolType) continue;
+      if (this._isDinerBusy(i)) continue;
+      const dist = Math.abs(d.baseX - targetX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
   reset() {
     this.clearVisuals();
     this.phase = 1;
-    this.waveTimer = 1.0;
+    this.waveTimer = 0.7;
     this.flashTimer = 0;
     this.active = false;
-    this.net.group.visible = false;
-    this.tongs.group.visible = false;
-    this.chef.reset();
-    this.chef.setMood(1, 0);
+    this.squad.resetAll();
+    this.diners.forEach((d, i) => {
+      this.dinerState[i].x = d.baseX;
+      this.dinerState[i].lean = 0.04;
+      this.dinerState[i].twist = 0;
+      this.dinerState[i].flash = 0;
+      this.dinerState[i].toolPos.set(d.baseX, d.toolType === 'tongs' ? 3.25 : 4.05, d.toolType === 'tongs' ? -2.4 : -2.1);
+      d.setToolVisible(true);
+      d.setMood(1, 0);
+      d.syncTool(this.dinerState[i].toolPos, 0.55);
+    });
   }
 
   start() {
     this.reset();
     this.active = true;
-    this.waveTimer = 0.65;
+    this.waveTimer = 0.45;
     this.audio.setPhase(1);
     if (this.cb.onPhaseChange) this.cb.onPhaseChange(1);
   }
@@ -105,9 +140,6 @@ export class ChefAIDirector {
   clearVisuals() {
     this.attacks.forEach((a) => {
       if (a.visual && a.visual.parent) a.visual.parent.remove(a.visual);
-      if (a.toolVisual && a.toolVisual !== this.net.group && a.toolVisual !== this.tongs.group && a.toolVisual.parent) {
-        a.toolVisual.parent.remove(a.toolVisual);
-      }
     });
     this.attacks = [];
     this.splashRings.forEach((r) => {
@@ -121,7 +153,6 @@ export class ChefAIDirector {
     g.position.set(x, 0, z);
     const col = isTong ? 0xff9f1c : 0xff2a4b;
 
-    // Floor outer ring + inner shrinking fill
     const floorOuter = new THREE.Mesh(
       new THREE.RingGeometry(radius - 0.14, radius, 40).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.92, side: THREE.DoubleSide })
@@ -138,12 +169,11 @@ export class ChefAIDirector {
 
     const floorShrink = new THREE.Mesh(
       new THREE.RingGeometry(0.08, radius, 36).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.52, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
     );
     floorShrink.position.y = 0.07;
     g.add(floorShrink);
 
-    // Water-surface matching ring (zero 3D depth misread!)
     const waterOuter = new THREE.Mesh(
       new THREE.RingGeometry(radius - 0.12, radius, 40).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
@@ -151,7 +181,6 @@ export class ChefAIDirector {
     waterOuter.position.y = TANK.WATER_Y + 0.03;
     g.add(waterOuter);
 
-    // Translucent vertical cylinder beam connecting water & floor
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(radius, radius, TANK.WATER_Y, 28, 1, true),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false })
@@ -186,7 +215,6 @@ export class ChefAIDirector {
     waterBand.position.set(0, TANK.WATER_Y + 0.04, laneZ);
     g.add(waterBand);
 
-    // Glowing border rails
     const railMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b, transparent: true, opacity: 0.9 });
     [-halfDepth, halfDepth].forEach((dz) => {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, 0.14), railMat);
@@ -240,85 +268,53 @@ export class ChefAIDirector {
     };
   }
 
-  _spawnCircleAttack(type, x, z, radius, telegraph, targetedIds = [], toolRole = 'net') {
+  _spawnCircleAttack(type, x, z, radius, telegraph, targetedIds, dinerIdx) {
+    if (dinerIdx < 0) return;
     const pos = this._clampTank(x, z, radius * 0.42);
     const vis = this._buildCircleTelegraph(pos.x, pos.z, radius, type === 'tong');
     this.audio.playTelegraph(type === 'tong' ? 'tong' : 'net');
-    this.flashTimer = 0.25;
-
-    let toolVisual = null;
-    if (toolRole === 'net') {
-      toolVisual = this.net.group;
-    } else if (toolRole === 'tongs') {
-      toolVisual = this.tongs.group;
-    } else {
-      // Extra concurrent attack indicator ring-net proxy
-      toolVisual = new THREE.Mesh(
-        new THREE.TorusGeometry(radius * 0.92, 0.08, 8, 28).rotateX(Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9 })
-      );
-      this.scene.add(toolVisual);
-    }
+    this.dinerState[dinerIdx].flash = 0.35;
 
     this.attacks.push({
       type,
+      dinerIdx,
       x: pos.x,
       z: pos.z,
       radius,
       telegraph,
       elapsed: 0,
-      state: 'WARN', // WARN | STRIKE | RETRACT
+      state: 'WARN',
       strikeT: 0,
       visual: vis.group,
       parts: vis,
       targetedIds,
-      toolRole,
-      toolVisual,
       resolved: false,
       nearMissTriggered: false,
     });
   }
 
-  _spawnSweepAttack(laneZ, halfDepth, telegraph, direction) {
+  _spawnSweepAttack(laneZ, halfDepth, telegraph, direction, dinerIdx) {
+    if (dinerIdx < 0) return;
     const vis = this._buildSweepTelegraph(laneZ, halfDepth, direction);
     this.audio.playTelegraph('sweep');
-    this.flashTimer = 0.35;
-
-    // Wide sweeping visual scoop net moving across lane
-    const sweepMesh = new THREE.Group();
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24, 3.3, halfDepth * 2),
-      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xef4444, emissiveIntensity: 0.45, roughness: 0.2, metalness: 0.85 })
-    );
-    frame.position.y = 1.65;
-    sweepMesh.add(frame);
-    const meshNet = new THREE.Mesh(
-      new THREE.PlaneGeometry(halfDepth * 2, 3.1).rotateY(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.7 })
-    );
-    meshNet.position.set(-direction * 0.14, 1.6, 0);
-    sweepMesh.add(meshNet);
-    sweepMesh.position.set(-direction * (TANK.W / 2 + 1.0), 0, laneZ);
-    sweepMesh.visible = false;
-    this.scene.add(sweepMesh);
+    this.dinerState[dinerIdx].flash = 0.45;
 
     this.attacks.push({
       type: 'sweep',
+      dinerIdx,
       laneZ,
       halfDepth,
       direction,
-      curX: -direction * (TANK.W / 2),
-      prevX: -direction * (TANK.W / 2),
+      curX: -direction * (TANK.W / 2 - 1.0),
+      prevX: -direction * (TANK.W / 2 - 1.0),
       telegraph,
       elapsed: 0,
-      sweepDur: 0.56,
+      sweepDur: 0.64,
       state: 'WARN',
       strikeT: 0,
       visual: vis.group,
       parts: vis,
       targetedIds: [],
-      toolRole: 'sweep',
-      toolVisual: sweepMesh,
       resolved: false,
       nearMissTriggered: false,
     });
@@ -336,59 +332,79 @@ export class ChefAIDirector {
     const shouldClear = forceClear || (budget > 0 && Math.random() < 0.78);
 
     if (this.phase === 1) {
-      if (shouldClear) {
-        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.95, 0.92, cluster.ids, 'net');
-      } else {
-        this._spawnCircleAttack('net', leadX, leadZ, 1.85, 0.92, [], 'net');
+      // 1 diner strikes at a time (alternate nets and tongs for lively variety!)
+      const activeCount = this.attacks.length;
+      if (activeCount < 1) {
+        const useNet = Math.random() < 0.6;
+        const tx = shouldClear ? cluster.x : leadX;
+        const tz = shouldClear ? cluster.z : leadZ;
+        let idx = this._pickIdleDiner(useNet ? 'net' : 'tongs', tx);
+        if (idx < 0) idx = this._pickIdleDiner(useNet ? 'tongs' : 'net', tx);
+        if (idx >= 0) {
+          const isTong = this.diners[idx].toolType === 'tongs';
+          this._spawnCircleAttack(
+            isTong ? 'tong' : 'net',
+            tx, tz,
+            isTong ? 1.48 : 1.95,
+            0.92,
+            shouldClear ? cluster.ids : [],
+            idx
+          );
+        }
       }
-      this.waveTimer = 1.38;
+      this.waveTimer = 1.25;
     } else if (this.phase === 2) {
-      const roll = Math.random();
-      if (shouldClear && roll < 0.55) {
-        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.9, 0.78, cluster.ids, 'net');
-        this._spawnCircleAttack('tong', leadX, leadZ, 1.35, 0.80, [], 'tongs');
-      } else if (roll < 0.82) {
-        this._spawnCircleAttack('tong', leadX, leadZ, 1.38, 0.78, shouldClear ? cluster.ids : [], 'tongs');
-        this._spawnCircleAttack('tong', leadX + (Math.random() - 0.5) * 1.4, leadZ + (Math.random() - 0.5) * 1.2, 1.35, 1.04, [], 'extra');
-      } else {
-        this._spawnCircleAttack('net', leadX, leadZ, 1.95, 0.80, shouldClear ? cluster.ids : [], 'net');
+      // Up to 2 diners tag-teaming the tank!
+      const nIdx = this._pickIdleDiner('net', shouldClear ? cluster.x : leadX);
+      if (nIdx >= 0) {
+        this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 1.9, 0.80, shouldClear ? cluster.ids : [], nIdx);
       }
-      this.waveTimer = 1.12;
+      const tIdx = this._pickIdleDiner('tongs', leadX);
+      if (tIdx >= 0 && this.attacks.length < 2) {
+        this._spawnCircleAttack('tong', leadX + (Math.random() - 0.5) * 0.9, leadZ + (Math.random() - 0.5) * 0.7, 1.42, 0.84, [], tIdx);
+      }
+      this.waveTimer = 1.05;
     } else if (this.phase === 3) {
-      const roll = Math.random();
-      if (roll < 0.45) {
-        const targetZ = Math.random() < 0.55 ? playerPos.z : cluster.z;
-        const laneZ = Math.max(-TANK.PLAY_Z + 1.5, Math.min(TANK.PLAY_Z - 1.5, targetZ));
-        this._spawnSweepAttack(laneZ, 1.5, 0.98, Math.random() < 0.5 ? 1 : -1);
-        this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 1.85, 0.82, shouldClear ? cluster.ids : [], 'net');
-      } else {
-        this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 1.92, 0.76, shouldClear ? cluster.ids : [], 'net');
-        this._spawnCircleAttack('tong', leadX, leadZ, 1.42, 0.72, [], 'tongs');
+      // Auntie or Hoodie sweeps REAL net across lane + tongs sniper!
+      const nIdx = this._pickIdleDiner('net', playerPos.x);
+      if (nIdx >= 0) {
+        if (Math.random() < 0.48) {
+          const laneZ = Math.max(-TANK.PLAY_Z + 1.5, Math.min(TANK.PLAY_Z - 1.5, playerPos.z));
+          this._spawnSweepAttack(laneZ, 1.52, 0.95, Math.random() < 0.5 ? 1 : -1, nIdx);
+        } else {
+          this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 1.95, 0.76, shouldClear ? cluster.ids : [], nIdx);
+        }
       }
-      this.waveTimer = 0.95;
+      const tIdx = this._pickIdleDiner('tongs', leadX);
+      if (tIdx >= 0) {
+        this._spawnCircleAttack('tong', leadX, leadZ, 1.42, 0.74, [], tIdx);
+      }
+      this.waveTimer = 0.88;
     } else {
-      // Phase 4 (last 10 seconds): FRENZY! Force-clear remaining AI & relentless chase!
-      this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 2.02, 0.64, cluster.ids, 'net');
-      this._spawnCircleAttack('tong', leadX, leadZ, 1.4, 0.64, [], 'tongs');
-      if (Math.random() < 0.52) {
-        this._spawnSweepAttack(
-          Math.max(-TANK.PLAY_Z + 1.5, Math.min(TANK.PLAY_Z - 1.5, playerPos.z)),
-          1.45,
-          0.88,
-          Math.random() < 0.5 ? 1 : -1
-        );
-      } else {
-        this._spawnCircleAttack(
-          'tong',
-          playerPos.x + (Math.random() - 0.5) * 1.6,
-          playerPos.z + (Math.random() - 0.5) * 1.6,
-          1.34,
-          0.88,
-          [],
-          'extra'
-        );
+      // Phase 4 (last 10s): ALL 4 diners go red-eyed crazy!
+      const nIdx = this._pickIdleDiner('net', shouldClear ? cluster.x : leadX);
+      if (nIdx >= 0) {
+        if (Math.random() < 0.4 && !forceClear) {
+          const laneZ = Math.max(-TANK.PLAY_Z + 1.5, Math.min(TANK.PLAY_Z - 1.5, playerPos.z));
+          this._spawnSweepAttack(laneZ, 1.48, 0.84, Math.random() < 0.5 ? 1 : -1, nIdx);
+        } else {
+          this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 2.0, 0.65, cluster.ids, nIdx);
+        }
       }
-      this.waveTimer = 0.80;
+      const t1 = this._pickIdleDiner('tongs', leadX);
+      if (t1 >= 0) {
+        this._spawnCircleAttack('tong', leadX, leadZ, 1.42, 0.64, [], t1);
+      }
+      const n2 = this._pickIdleDiner('net', playerPos.x + 2);
+      if (n2 >= 0 && forceClear) {
+        this._spawnCircleAttack('net', cluster.x, cluster.z, 2.05, 0.64, cluster.ids, n2);
+      } else {
+        const t2 = this._pickIdleDiner('tongs', leadX - 1.5);
+        if (t2 >= 0) {
+          this._spawnCircleAttack('tong', leadX + (Math.random() - 0.5) * 2.2, leadZ + (Math.random() - 0.5) * 1.6, 1.38, 0.74, [], t2);
+        }
+      }
+      this.waveTimer = 0.68;
     }
   }
 
@@ -408,7 +424,6 @@ export class ChefAIDirector {
   }
 
   update(dt, time, player, elapsed = 0) {
-    // Update splash rings even after stopping
     for (let i = this.splashRings.length - 1; i >= 0; i--) {
       const r = this.splashRings[i];
       r.elapsed += dt;
@@ -423,7 +438,6 @@ export class ChefAIDirector {
 
     if (!this.active) return;
 
-    // Update dynamic phase driven by 45-second survival elapsed time
     const rem = this.aiManager.getAliveCount();
     const newPhase = this.getPhaseFromElapsed(elapsed);
     if (newPhase !== this.phase) {
@@ -432,25 +446,31 @@ export class ChefAIDirector {
       if (this.cb.onPhaseChange) this.cb.onPhaseChange(newPhase);
     }
 
-    this.flashTimer = Math.max(0, this.flashTimer - dt);
-    this.chef.setMood(this.phase, this.flashTimer > 0 ? 1 : 0);
-
-    // Subtle chef body breathing & tracking player
-    this.chef.parts.headPivot.rotation.y = Math.max(-0.45, Math.min(0.45, player.pos.x * 0.08));
-    this.chef.parts.bodyRoot.position.y = Math.sin(time * (2.6 + this.phase * 0.6)) * 0.09;
-
     this.waveTimer -= dt;
     if (this.waveTimer <= 0 && rem > 0) {
       this._spawnWave(player.pos, player.vel, elapsed);
     }
 
-    // Drive every active attack telegraph & strike animation
-    let netClaimed = false;
-    let tongsClaimed = false;
+    // Default idle targets for all 4 diners
+    const targetPose = this.diners.map((d, i) => ({
+      x: d.baseX,
+      lean: 0.04 + Math.sin(time * 2.2 + i * 1.4) * 0.03,
+      twist: 0,
+      toolPos: new THREE.Vector3(
+        d.baseX,
+        (d.toolType === 'tongs' ? 3.2 : 4.0) + Math.sin(time * 2.6 + i * 1.7) * 0.18,
+        d.toolType === 'tongs' ? -2.45 : -2.05
+      ),
+      tongOpen: 0.48 + Math.abs(Math.sin(time * 3.6 + i)) * 0.28,
+      hasOverride: false,
+    }));
 
     for (let i = this.attacks.length - 1; i >= 0; i--) {
       const a = this.attacks[i];
+      const d = this.diners[a.dinerIdx];
+      const tp = targetPose[a.dinerIdx];
       a.elapsed += dt;
+      tp.hasOverride = true;
 
       if (a.type === 'sweep') {
         a.parts.tex.offset.x += dt * (a.direction > 0 ? -2.2 : 2.2);
@@ -458,23 +478,29 @@ export class ChefAIDirector {
           const p = Math.min(1, a.elapsed / a.telegraph);
           const flash = p > 0.78 && Math.sin(time * 40) > 0;
           a.parts.floorBand.material.opacity = flash ? 0.95 : 0.45 + p * 0.35;
+          const startX = -a.direction * (TANK.W / 2 - 1.1);
+          tp.toolPos.set(startX, TANK.WATER_Y + 2.3 - p * 1.0, a.laneZ);
+          tp.x = Math.max(-5.2, Math.min(5.2, startX * 0.75));
+          tp.lean = -0.10;
+          tp.twist = a.direction * -0.22;
           if (a.elapsed >= a.telegraph) {
             a.state = 'STRIKE';
             a.strikeT = 0;
-            a.toolVisual.visible = true;
             this.audio.playSplash(1.1);
           }
         } else if (a.state === 'STRIKE') {
           a.strikeT += dt;
           const t = Math.min(1, a.strikeT / a.sweepDur);
           a.prevX = a.curX;
-          a.curX = a.direction * (-TANK.W / 2 + t * TANK.W);
-          a.toolVisual.position.set(a.curX, 0, a.laneZ);
-          if (Math.random() < 0.4) {
-            this._spawnSplashRing(a.curX, a.laneZ, 1.35);
+          a.curX = a.direction * (-TANK.W / 2 + 1.0 + t * (TANK.W - 2.0));
+          tp.toolPos.set(a.curX, 0.72, a.laneZ);
+          tp.x = Math.max(-5.2, Math.min(5.2, a.curX * 0.78));
+          tp.lean = 0.28;
+          tp.twist = (a.curX - this.dinerState[a.dinerIdx].x) * -0.08;
+          if (Math.random() < 0.45) {
+            this._spawnSplashRing(a.curX, a.laneZ, 1.45);
           }
 
-          // Check player hit along swept band
           const nearZ = Math.abs(player.pos.z - a.laneZ) < a.halfDepth * 0.92;
           const sweptX =
             (a.prevX <= player.pos.x + 0.5 && a.curX >= player.pos.x - 0.5) ||
@@ -486,68 +512,55 @@ export class ChefAIDirector {
                 if (this.cb.onNearMiss) this.cb.onNearMiss();
               }
             } else {
-              if (this.cb.onPlayerCaught) this.cb.onPlayerCaught('sweep', this.net);
+              this._applyDinerPoses(dt, time, player, targetPose);
+              if (this.cb.onPlayerCaught) this.cb.onPlayerCaught('sweep', d);
               return;
             }
           }
 
-          // Capture AI seafood caught in sweep path (budget-gated for 45s pacing!)
           const sweepAllowed = this.getMaxCatchAllowed(elapsed, 2);
           if (sweepAllowed > 0) {
-            const minX = Math.min(a.prevX, a.curX) - 0.6;
-            const maxX = Math.max(a.prevX, a.curX) + 0.6;
-            const midX = (minX + maxX) / 2;
-            const halfW = (maxX - minX) / 2;
+            const minX = Math.min(a.prevX, a.curX) - 0.7;
+            const maxX = Math.max(a.prevX, a.curX) + 0.7;
             const caught = this.aiManager.captureInSweep(
-              midX,
+              (minX + maxX) / 2,
               a.laneZ - a.halfDepth,
               a.laneZ + a.halfDepth,
-              halfW,
-              this.net.caughtAnchor,
+              (maxX - minX) / 2,
+              d.tool.caughtAnchor,
               sweepAllowed
             );
             if (caught.length > 0 && this.cb.onCrittersScooped) {
-              this.cb.onCrittersScooped(caught);
+              this.cb.onCrittersScooped(caught, d);
             }
           }
 
           if (t >= 1) {
             this.warningGroup.remove(a.visual);
-            this.scene.remove(a.toolVisual);
             this.attacks.splice(i, 1);
           }
         }
         continue;
       }
 
-      // Circle attacks: NET_DROP & TONG_SNAP
+      // Circle attack (net or tongs) executed physically by assigned diner!
       if (a.state === 'WARN') {
         const p = Math.min(1, a.elapsed / a.telegraph);
         const s = 1 - p * 0.88;
         a.parts.floorShrink.scale.set(s, 1, s);
 
-        const urgent = p > 0.78;
-        if (urgent) {
+        if (p > 0.78) {
           const blink = Math.sin(time * 48) > 0;
           a.parts.floorOuter.material.color.setHex(blink ? 0xfff3b0 : 0xff2a4b);
           a.parts.waterOuter.material.color.setHex(blink ? 0xfff3b0 : 0xff2a4b);
         }
 
-        // Hover tool above target during telegraph
-        if (a.toolRole === 'net') {
-          netClaimed = true;
-          a.toolVisual.visible = true;
-          a.toolVisual.position.set(a.x, TANK.WATER_Y + 2.8 - p * 0.9, a.z);
-          this.chef.aimArm('right', a.toolVisual.position);
-        } else if (a.toolRole === 'tongs') {
-          tongsClaimed = true;
-          a.toolVisual.visible = true;
-          a.toolVisual.position.set(a.x, TANK.WATER_Y + 2.2 - p * 0.7, a.z);
-          this.tongs.setOpenAmount(0.85);
-          this.chef.aimArm('left', a.toolVisual.position);
-        } else {
-          a.toolVisual.position.set(a.x, TANK.WATER_Y + 2.0 - p * 0.7, a.z);
-        }
+        const hoverY = a.type === 'tong' ? TANK.WATER_Y + 1.9 - p * 0.6 : TANK.WATER_Y + 2.5 - p * 0.85;
+        tp.toolPos.set(a.x, hoverY, a.z);
+        tp.x = THREE.MathUtils.lerp(d.baseX, a.x, 0.35);
+        tp.lean = -0.09;
+        tp.twist = (a.x - d.baseX) * 0.08;
+        tp.tongOpen = 0.95;
 
         if (a.elapsed >= a.telegraph) {
           a.state = 'STRIKE';
@@ -563,18 +576,12 @@ export class ChefAIDirector {
         }
       } else if (a.state === 'STRIKE') {
         a.strikeT += dt;
-        const dropDur = 0.14;
-        const t = Math.min(1, a.strikeT / dropDur);
-        const yPos = THREE.MathUtils.lerp(TANK.WATER_Y + 1.5, 0.35, t);
-        a.toolVisual.position.set(a.x, yPos, a.z);
-        if (a.toolRole === 'net') {
-          netClaimed = true;
-          this.chef.aimArm('right', a.toolVisual.position);
-        } else if (a.toolRole === 'tongs') {
-          tongsClaimed = true;
-          this.tongs.setOpenAmount(1 - t);
-          this.chef.aimArm('left', a.toolVisual.position);
-        }
+        const t = Math.min(1, a.strikeT / 0.14);
+        const yPos = THREE.MathUtils.lerp(TANK.WATER_Y + 1.4, 0.35, t);
+        tp.toolPos.set(a.x, yPos, a.z);
+        tp.x = THREE.MathUtils.lerp(d.baseX, a.x, 0.45);
+        tp.lean = 0.30;
+        tp.tongOpen = 1 - t;
 
         if (!a.resolved && t >= 0.72) {
           a.resolved = true;
@@ -583,21 +590,19 @@ export class ChefAIDirector {
             if (player.invulnTimer > 0) {
               if (this.cb.onNearMiss) this.cb.onNearMiss();
             } else {
-              const caughtTool = a.toolRole === 'tongs' ? this.tongs : this.net;
-              if (this.cb.onPlayerCaught) this.cb.onPlayerCaught(a.type, caughtTool);
+              this._applyDinerPoses(dt, time, player, targetPose);
+              if (this.cb.onPlayerCaught) this.cb.onPlayerCaught(a.type, d);
               return;
             }
           } else if (dist < a.radius + 0.85) {
             if (this.cb.onNearMiss) this.cb.onNearMiss();
           }
 
-          // Capture AI seafood in radius (budget-gated for smooth 45s pacing!)
           const allowed = this.getMaxCatchAllowed(elapsed, a.type === 'tong' ? 1 : 2);
           if (allowed > 0) {
-            const anchor = a.toolRole === 'tongs' ? this.tongs.caughtAnchor : this.net.caughtAnchor;
-            const caught = this.aiManager.captureInVolume(a.x, a.z, a.radius, anchor, allowed);
+            const caught = this.aiManager.captureInVolume(a.x, a.z, a.radius, d.tool.caughtAnchor, allowed);
             if (caught.length > 0 && this.cb.onCrittersScooped) {
-              this.cb.onCrittersScooped(caught);
+              this.cb.onCrittersScooped(caught, d);
             }
           }
         }
@@ -608,31 +613,43 @@ export class ChefAIDirector {
         }
       } else if (a.state === 'RETRACT') {
         a.strikeT += dt;
-        const t = Math.min(1, a.strikeT / 0.42);
-        const yPos = THREE.MathUtils.lerp(0.35, TANK.WATER_Y + 3.4, t);
-        a.toolVisual.position.set(a.x, yPos, a.z);
-        if (a.toolRole === 'net') {
-          netClaimed = true;
-          this.chef.aimArm('right', a.toolVisual.position);
-        } else if (a.toolRole === 'tongs') {
-          tongsClaimed = true;
-          this.chef.aimArm('left', a.toolVisual.position);
-        }
+        const t = Math.min(1, a.strikeT / 0.44);
+        const yPos = THREE.MathUtils.lerp(0.35, TANK.WATER_Y + 3.0, t);
+        tp.toolPos.set(a.x, yPos, a.z);
+        tp.x = THREE.MathUtils.lerp(d.baseX, a.x, 0.28);
+        tp.lean = THREE.MathUtils.lerp(0.28, -0.04, t);
+        tp.tongOpen = 0.08;
 
         if (t >= 1) {
-          if (a.toolRole === 'extra' && a.toolVisual.parent) {
-            a.toolVisual.parent.remove(a.toolVisual);
-          }
           this.attacks.splice(i, 1);
         }
       }
     }
 
-    if (!netClaimed && this.net.group.visible && this.attacks.every((a) => a.toolRole !== 'net')) {
-      this.net.group.position.lerp(new THREE.Vector3(-4.2, 6.2, -4.6), dt * 4);
-    }
-    if (!tongsClaimed && this.tongs.group.visible && this.attacks.every((a) => a.toolRole !== 'tongs')) {
-      this.tongs.group.position.lerp(new THREE.Vector3(4.2, 6.2, -4.6), dt * 4);
-    }
+    this._applyDinerPoses(dt, time, player, targetPose);
+  }
+
+  _applyDinerPoses(dt, time, player, targetPose) {
+    const smoothPos = Math.min(1, dt * 8.5);
+    const smoothTool = Math.min(1, dt * 15);
+    this.diners.forEach((d, i) => {
+      const ds = this.dinerState[i];
+      const tp = targetPose[i];
+      ds.flash = Math.max(0, ds.flash - dt);
+      ds.x = THREE.MathUtils.lerp(ds.x, tp.x, smoothPos);
+      ds.lean = THREE.MathUtils.lerp(ds.lean, tp.lean, smoothPos);
+      ds.twist = THREE.MathUtils.lerp(ds.twist, tp.twist, smoothPos);
+      ds.tongOpen = tp.tongOpen;
+      if (tp.hasOverride) {
+        ds.toolPos.copy(tp.toolPos);
+      } else {
+        ds.toolPos.lerp(tp.toolPos, smoothTool * 0.45);
+      }
+
+      d.setMood(this.phase, ds.flash > 0 ? 1 : 0);
+      d.setPose({ x: ds.x, leanForward: ds.lean, twistY: ds.twist, bobY: Math.sin(time * (2.6 + this.phase * 0.5) + i * 1.3) * 0.07 });
+      d.parts.headPivot.rotation.y = Math.max(-0.42, Math.min(0.42, (player.pos.x - ds.x) * 0.065));
+      d.syncTool(ds.toolPos, ds.tongOpen);
+    });
   }
 }

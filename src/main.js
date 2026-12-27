@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SoundEngine } from './audio.js';
 import { createGiantPrawn, createCookedDishStudio } from './models/seafoodModels.js';
-import { TANK, createChinhaiTank, createChefBoss, createScoopNet, createSeafoodTongs } from './models/chefAndTank.js';
+import { TANK, createChinhaiTank, createDinerSquad } from './models/chefAndTank.js';
 import { AISeafoodManager, TOTAL_AI_COUNT } from './game/aiSeafood.js';
 import { ChefAIDirector, TOTAL_SURVIVAL_SEC } from './game/chefAI.js';
 import { CutsceneDirector } from './game/cutscenes.js';
@@ -10,7 +10,7 @@ import { GameHUD } from './ui/hud.js';
 const NEAR_MISS_QUOTES = [
   '差啲變白灼！好險！',
   '蝦尾彈射靚閃！',
-  '大廚空撈！',
+  '食客空撈！',
   '爆膏神操作！',
   '極限擦網 -0.6s CD！',
 ];
@@ -25,11 +25,11 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.14;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x111a26);
-scene.fog = new THREE.FogExp2(0x111a26, 0.016);
+scene.fog = new THREE.FogExp2(0x111a26, 0.015);
 
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 140);
 
@@ -39,34 +39,38 @@ function applyBaseCameraLayout() {
     camera.fov = 66;
     camera.position.set(0, 10.6, 18.8);
   } else {
-    camera.fov = 52;
-    camera.position.set(0, 9.2, 15.2);
+    camera.fov = 54;
+    camera.position.set(0, 9.2, 15.6);
   }
   camera.updateProjectionMatrix();
-  camera.lookAt(0, 3.15, -2.6);
+  camera.lookAt(0, 3.25, -2.8);
 }
 applyBaseCameraLayout();
 
 // Lighting rig
-const hemiLight = new THREE.HemisphereLight(0x9be7ff, 0x164e63, 1.05);
+const hemiLight = new THREE.HemisphereLight(0x9be7ff, 0x164e63, 1.1);
 scene.add(hemiLight);
 
-const mainSpot = new THREE.SpotLight(0xfff4dc, 120, 42, Math.PI * 0.44, 0.42, 1.15);
-mainSpot.position.set(0, 14.5, 5.5);
+const mainSpot = new THREE.SpotLight(0xfff4dc, 128, 44, Math.PI * 0.48, 0.42, 1.12);
+mainSpot.position.set(0, 14.8, 5.8);
 mainSpot.castShadow = true;
 mainSpot.shadow.mapSize.set(1024, 1024);
 mainSpot.shadow.bias = -0.0005;
-mainSpot.target.position.set(0, 0, -1.0);
+mainSpot.target.position.set(0, 0, -2.2);
 scene.add(mainSpot);
 scene.add(mainSpot.target);
 
-const warmBackLeft = new THREE.PointLight(0xff6b4a, 38, 22, 1.4);
-warmBackLeft.position.set(-10, 7.2, -5.5);
+const warmBackLeft = new THREE.PointLight(0xff7852, 42, 24, 1.35);
+warmBackLeft.position.set(-10, 7.6, -5.0);
 scene.add(warmBackLeft);
 
-const warmBackRight = new THREE.PointLight(0xffaa5a, 36, 22, 1.4);
-warmBackRight.position.set(10, 7.2, -5.5);
+const warmBackRight = new THREE.PointLight(0xffb466, 40, 24, 1.35);
+warmBackRight.position.set(10, 7.6, -5.0);
 scene.add(warmBackRight);
+
+const crowdFill = new THREE.PointLight(0xffe8c2, 34, 20, 1.4);
+crowdFill.position.set(0, 7.2, -4.6);
+scene.add(crowdFill);
 
 const tankGlow = new THREE.PointLight(0x38bdf8, 28, 18, 1.5);
 tankGlow.position.set(0, 2.2, 2.8);
@@ -77,17 +81,16 @@ const audio = new SoundEngine();
 const unlockAudioOnce = () => audio.unlock();
 window.addEventListener('touchstart', unlockAudioOnce, { once: true, passive: true });
 window.addEventListener('pointerdown', unlockAudioOnce, { once: true, passive: true });
+
 const tank = createChinhaiTank();
 scene.add(tank.group);
 
-const chef = createChefBoss();
-scene.add(chef.group);
-
-const net = createScoopNet();
-scene.add(net.group);
-
-const tongs = createSeafoodTongs();
-scene.add(tongs.group);
+const dinerSquad = createDinerSquad();
+scene.add(dinerSquad.group);
+dinerSquad.allTools.forEach((tool) => {
+  scene.add(tool.group);
+  scene.add(tool.shaftGroup);
+});
 
 const dishStudio = createCookedDishStudio();
 scene.add(dishStudio.group);
@@ -127,6 +130,7 @@ let gameState = 'TITLE'; // TITLE | PLAYING | WIN_CUTSCENE | LOSE_CUTSCENE
 let elapsed = 0;
 let nearMisses = 0;
 let lastRemaining = TOTAL_AI_COUNT;
+let lastCatcherDiner = dinerSquad.diners[0];
 let time = 0;
 let forcedNextLoseDish = null;
 
@@ -142,27 +146,31 @@ const hud = new GameHUD(uiRoot, {
   onSwitchDish: () => {
     const next = (dishStudio.getDishIndex() + 1) % 3;
     dishStudio.showDish(next);
-    hud.showLoseResult(next, { elapsed, nearMisses, remaining: lastRemaining });
+    hud.showLoseResult(next, { elapsed, nearMisses, remaining: lastRemaining }, lastCatcherDiner);
   },
   onMobileDash: () => triggerDash(),
 });
 
-const cutscenes = new CutsceneDirector(scene, camera, playerModel, chef, dishStudio, audio, {
+const cutscenes = new CutsceneDirector(scene, camera, playerModel, dinerSquad, dishStudio, audio, {
   onShowBanner: (txt) => hud.setBanner(txt),
   onHideBanner: () => hud.setBanner(''),
   onWhiteFlash: (op) => hud.setWhiteFlash(op),
   onSteamTransition: (op) => hud.setSteam(op),
   onWinResult: (stats) => hud.showWinResult(stats),
-  onLoseResult: (dishIdx, stats) => hud.showLoseResult(dishIdx, { ...stats, remaining: lastRemaining }),
+  onLoseResult: (dishIdx, stats, diner) => {
+    lastCatcherDiner = diner || lastCatcherDiner;
+    hud.showLoseResult(dishIdx, { ...stats, remaining: lastRemaining }, lastCatcherDiner);
+  },
 });
 
-const chefAI = new ChefAIDirector(scene, chef, net, tongs, audio, aiManager, {
+const chefAI = new ChefAIDirector(scene, dinerSquad, audio, aiManager, {
   onPhaseChange: (phase) => hud.setPhase(phase),
-  onCrittersScooped: (caught) => {
+  onCrittersScooped: (caught, diner) => {
     audio.playCritterScooped();
     const names = caught.map((c) => `${c.emoji}${c.name}`).slice(0, 2).join('、');
     const suffix = caught.length > 2 ? ` 等 ${caught.length} 隻` : '';
-    hud.pushToast(`撈走 ${names}${suffix}！`);
+    const who = diner ? `${diner.shortName} ` : '';
+    hud.pushToast(`${who}撈走 ${names}${suffix}！`);
     lastRemaining = aiManager.getAliveCount();
     if (gameState === 'PLAYING' && lastRemaining === 0) {
       triggerWin();
@@ -174,9 +182,9 @@ const chefAI = new ChefAIDirector(scene, chef, net, tongs, audio, aiManager, {
     audio.playNearMiss();
     hud.pushToast(NEAR_MISS_QUOTES[nearMisses % NEAR_MISS_QUOTES.length], 'near');
   },
-  onPlayerCaught: (_type, tool) => {
+  onPlayerCaught: (_type, diner) => {
     if (gameState !== 'PLAYING') return;
-    triggerLose(tool);
+    triggerLose(diner);
   },
 });
 
@@ -199,6 +207,7 @@ function resetEntities() {
   elapsed = 0;
   nearMisses = 0;
   lastRemaining = TOTAL_AI_COUNT;
+  lastCatcherDiner = dinerSquad.diners[0];
   applyBaseCameraLayout();
 }
 
@@ -216,18 +225,20 @@ function startGame() {
 function triggerWin(skipIntro = false) {
   gameState = 'WIN_CUTSCENE';
   chefAI.stop();
+  dinerSquad.diners.forEach((d) => d.setToolVisible(false));
   hud.showCutsceneMode();
   cutscenes.startWin({ elapsed, nearMisses }, skipIntro);
 }
 
-function triggerLose(tool = net, forcedDishIdx = null, skipIntro = false) {
+function triggerLose(diner = dinerSquad.diners[0], forcedDishIdx = null, skipIntro = false) {
   const chosenDish = forcedDishIdx !== null ? forcedDishIdx : forcedNextLoseDish;
   forcedNextLoseDish = null;
   lastRemaining = aiManager.getAliveCount();
+  lastCatcherDiner = diner || dinerSquad.diners[0];
   gameState = 'LOSE_CUTSCENE';
   chefAI.stop();
   hud.showCutsceneMode();
-  cutscenes.startLose({ elapsed, nearMisses }, tool, chosenDish, skipIntro);
+  cutscenes.startLose({ elapsed, nearMisses }, lastCatcherDiner, chosenDish, skipIntro);
 }
 
 function triggerDash() {
@@ -301,7 +312,6 @@ canvas.addEventListener('pointerdown', (e) => {
       pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
       pointerActive = true;
       lastMouseMoveTime = time;
-      // Clicking also gives quick dash feel!
       triggerDash();
     }
   }
@@ -419,7 +429,6 @@ if (params.get('recAudio') === '1') {
 if (demoMode === 'win') {
   elapsed = TOTAL_SURVIVAL_SEC;
   nearMisses = 7;
-  // Clear AI into basket look
   aiManager.entities.forEach((e) => {
     e.state = 'BASKET';
     e.model.group.visible = false;
@@ -431,7 +440,7 @@ if (demoMode === 'win') {
   lastRemaining = 11;
   const dishParam = Number(params.get('dish') ?? 0);
   const dishIdx = Number.isFinite(dishParam) ? Math.max(0, Math.min(2, dishParam)) : 0;
-  triggerLose(net, dishIdx, true);
+  triggerLose(dinerSquad.diners[0], dishIdx, true);
 }
 
 // Main Animation Loop
@@ -458,7 +467,6 @@ function animate(now) {
   }
 
   if (gameState === 'TITLE') {
-    // Living seafood tank preview behind title card!
     aiManager.update(dt, time, [], new Set());
     const px = Math.sin(time * 0.65) * 3.1;
     const pz = 1.15 + Math.cos(time * 0.85) * 1.2;
@@ -468,15 +476,29 @@ function animate(now) {
     playerModel.group.rotation.y = Math.atan2(vx, vz);
     playerModel.anim.update(dt, time, { speed: Math.hypot(vx, vz) });
 
-    chef.setMood(1, Math.sin(time * 1.8) > 0.92 ? 0.8 : 0);
-    chef.parts.bodyRoot.position.y = Math.sin(time * 2.2) * 0.08;
-    chef.parts.headPivot.rotation.y = Math.sin(time * 0.65) * 0.28;
+    // All 4 front raiders + 5 back crowd drooling eagerly over the tank!
+    dinerSquad.diners.forEach((d, i) => {
+      d.setToolVisible(true);
+      d.setMood(2, Math.sin(time * 2.4 + i * 1.1) > 0.86 ? 0.85 : 0);
+      d.setPose({
+        x: d.baseX,
+        leanForward: 0.12 + Math.sin(time * 2.6 + i * 1.2) * 0.04,
+        twistY: Math.sin(time * 0.9 + i) * 0.08,
+        bobY: Math.sin(time * 3.1 + i * 1.5) * 0.08,
+      });
+      d.parts.headPivot.rotation.y = Math.max(-0.38, Math.min(0.38, (px - d.baseX) * 0.06));
+      const restY = d.toolType === 'tongs' ? 3.2 : 4.0;
+      const restZ = d.toolType === 'tongs' ? -2.45 : -2.05;
+      d.syncTool(new THREE.Vector3(d.baseX, restY + Math.sin(time * 2.8 + i * 1.5) * 0.16, restZ), 0.45 + Math.abs(Math.sin(time * 3.8 + i)) * 0.35);
+      d.updateDrool(time + i * 0.7, false);
+    });
+    dinerSquad.updateCrowd(dt, time, 2, false);
+
     camera.position.x = Math.sin(time * 0.32) * 0.5;
-    camera.lookAt(0, 3.15, -2.6);
+    camera.lookAt(0, 3.25, -2.8);
   } else if (gameState === 'PLAYING') {
     elapsed += dt;
 
-    // Player movement + dash physics
     player.dashCooldown = Math.max(0, player.dashCooldown - dt);
     player.invulnTimer = Math.max(0, player.invulnTimer - dt);
 
@@ -534,15 +556,16 @@ function animate(now) {
 
     aiManager.update(dt, time, activeWarnings, chefAI.getTargetedIds());
     chefAI.update(dt, time, player, elapsed);
+    dinerSquad.diners.forEach((d, i) => d.updateDrool(time + i * 0.65, false));
+    dinerSquad.updateCrowd(dt, time, chefAI.phase, false);
 
-    // Subtle dynamic camera follow for extra depth & punch
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const baseZ = aspect < 0.85 ? 18.8 : 15.2;
+    const baseZ = aspect < 0.85 ? 18.8 : 15.6;
     const baseY = aspect < 0.85 ? 10.6 : 9.2;
-    camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.pos.x * 0.14, dt * 4);
+    camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.pos.x * 0.12, dt * 4);
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, baseY, dt * 4);
-    camera.position.z = THREE.MathUtils.lerp(camera.position.z, baseZ + player.pos.z * 0.1, dt * 4);
-    camera.lookAt(player.pos.x * 0.1, 3.15, -2.6);
+    camera.position.z = THREE.MathUtils.lerp(camera.position.z, baseZ + player.pos.z * 0.08, dt * 4);
+    camera.lookAt(player.pos.x * 0.08, 3.25, -2.8);
 
     const remaining = aiManager.getAliveCount();
     const dashReadyRatio = 1 - player.dashCooldown / player.dashCooldownMax;
@@ -550,7 +573,6 @@ function animate(now) {
     hud.updateStats(remaining, timeLeft, nearMisses, dashReadyRatio);
 
     if (gameState === 'PLAYING' && (remaining === 0 || elapsed >= TOTAL_SURVIVAL_SEC)) {
-      // Safety net: clear any straggler at 45.0s so player always wins on schedule
       aiManager.getAlive().forEach((e) => {
         e.state = 'BASKET';
         e.model.group.visible = false;
@@ -559,6 +581,9 @@ function animate(now) {
     }
   } else if (gameState === 'WIN_CUTSCENE' || gameState === 'LOSE_CUTSCENE') {
     aiManager.update(dt, time, [], new Set());
+    const isWin = gameState === 'WIN_CUTSCENE';
+    dinerSquad.diners.forEach((d, i) => d.updateDrool(time + i * 0.6, isWin));
+    dinerSquad.updateCrowd(dt, time, 4, isWin);
     cutscenes.update(dt, time);
   }
 

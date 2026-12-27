@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildDinerSquad } from './dinerFactory.js';
 
 export const TANK = {
   W: 14.4,
@@ -376,8 +377,28 @@ export function createChinhaiTank() {
   };
 }
 
+const _UP = new THREE.Vector3(0, 1, 0);
+const _tmpDir = new THREE.Vector3();
+const _tmpMid = new THREE.Vector3();
+const _tmpMount = new THREE.Vector3();
+const _tmpShoulder = new THREE.Vector3();
+
+function connectShaft(shaftMesh, gripMesh, handWorld, mountWorld) {
+  _tmpDir.subVectors(mountWorld, handWorld);
+  const len = _tmpDir.length();
+  if (len < 0.05) return;
+  _tmpDir.divideScalar(len);
+  _tmpMid.addVectors(handWorld, mountWorld).multiplyScalar(0.5);
+  shaftMesh.position.copy(_tmpMid);
+  shaftMesh.scale.set(1, len, 1);
+  shaftMesh.quaternion.setFromUnitVectors(_UP, _tmpDir);
+
+  gripMesh.position.copy(handWorld).addScaledVector(_tmpDir, 0.22);
+  gripMesh.quaternion.copy(shaftMesh.quaternion);
+}
+
 /**
- * 千海大廚 Boss — stands at (0, 0, -6.8) facing +Z
+ * 可惡邪惡千海大廚 Boss — stands behind tank at (x, 0, -6.8) facing +Z
  */
 export function createChefBoss() {
   const group = new THREE.Group();
@@ -386,111 +407,182 @@ export function createChefBoss() {
   const bodyRoot = new THREE.Group();
   group.add(bodyRoot);
 
-  const coatMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xffcfa8, roughness: 0.48 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
-  const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 });
+  const coatMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.55 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf7c39c, roughness: 0.46 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.52 });
+  const cuffMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.48 });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22, metalness: 0.18 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.38 });
+  const toothMat = new THREE.MeshStandardMaterial({ color: 0xfffef5, roughness: 0.2, emissive: 0x443c22, emissiveIntensity: 0.2 });
 
-  // Double-breasted white chef coat torso (Y = 2.8..5.5)
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.38, 2.9, 18), coatMat);
-  torso.position.y = 4.15;
+  // Broad imposing double-breasted white chef coat torso (Y = 2.8..5.6)
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(1.26, 1.48, 2.95, 18), coatMat);
+  torso.position.y = 4.18;
   torso.castShadow = true;
   bodyRoot.add(torso);
 
-  // Double row of black buttons
-  [-0.3, 0.3].forEach((bx) => {
+  // Dark shoulder epaulets for menacing silhouette
+  [-1.18, 1.18].forEach((sx) => {
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), cuffMat);
+    pad.scale.set(1.05, 0.72, 0.95);
+    pad.position.set(sx, 5.25, 0.1);
+    bodyRoot.add(pad);
+  });
+
+  // Double row of dark buttons
+  [-0.32, 0.32].forEach((bx) => {
     for (let i = 0; i < 3; i++) {
       const btn = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), darkMat);
-      btn.position.set(bx, 4.9 - i * 0.55, 1.12 + i * 0.04);
+      btn.position.set(bx, 4.92 - i * 0.55, 1.24 + i * 0.04);
       bodyRoot.add(btn);
     }
   });
 
-  // Red neckerchief
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.14, 10, 20), redMat);
+  // Sharp crimson neckerchief
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.15, 10, 20), redMat);
   scarf.rotation.x = Math.PI / 2 - 0.1;
-  scarf.position.set(0, 5.42, 0.08);
+  scarf.position.set(0, 5.48, 0.08);
   bodyRoot.add(scarf);
-  const scarfTail = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.72, 6), redMat);
+  const scarfTail = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.85, 4), redMat);
   scarfTail.rotation.x = Math.PI;
-  scarfTail.position.set(0, 5.08, 0.92);
+  scarfTail.position.set(0, 5.04, 1.02);
   bodyRoot.add(scarfTail);
 
   // "千海" red-gold chest badge
   const badge = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.68, 0.34),
+    new THREE.PlaneGeometry(0.72, 0.36),
     new THREE.MeshBasicMaterial({ map: makeChestBadgeTexture() })
   );
-  badge.position.set(-0.62, 4.92, 1.07);
+  badge.position.set(-0.68, 4.95, 1.18);
   badge.rotation.y = -0.36;
   bodyRoot.add(badge);
 
-  // Head pivot (center Y = 6.45)
+  // Head pivot (center Y = 6.52)
   const headPivot = new THREE.Group();
-  headPivot.position.set(0, 6.45, 0.05);
+  headPivot.position.set(0, 6.52, 0.08);
   bodyRoot.add(headPivot);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(1.06, 22, 18), skinMat);
-  head.scale.set(1.02, 1.0, 0.96);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(1.08, 22, 18), skinMat);
+  head.scale.set(1.04, 1.02, 0.96);
   head.castShadow = true;
   headPivot.add(head);
 
-  // Nose
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), new THREE.MeshStandardMaterial({ color: 0xf4a582, roughness: 0.48 }));
-  nose.position.set(0, -0.04, 1.02);
+  // Menacing brow shadow band across eye sockets
+  const eyeShadow = new THREE.Mesh(
+    new THREE.BoxGeometry(1.48, 0.42, 0.25),
+    new THREE.MeshBasicMaterial({ color: 0x1e1318, transparent: true, opacity: 0.46 })
+  );
+  eyeShadow.position.set(0, 0.2, 0.92);
+  headPivot.add(eyeShadow);
+
+  // Sharp hooked nose
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.36, 6), new THREE.MeshStandardMaterial({ color: 0xe69772, roughness: 0.48 }));
+  nose.rotation.x = Math.PI / 2 + 0.18;
+  nose.position.set(0, -0.04, 1.12);
   headPivot.add(nose);
 
-  // Smug mustache
+  // Curled villain handlebar mustache (tips curl sharply upward!)
   [-1, 1].forEach((side) => {
-    const stache = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.38, 6, 8), darkMat);
-    stache.rotation.z = Math.PI / 2 - side * 0.25;
-    stache.position.set(side * 0.26, -0.24, 0.95);
+    const stacheCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.05, -0.22, 1.02),
+      new THREE.Vector3(side * 0.36, -0.28, 0.98),
+      new THREE.Vector3(side * 0.62, -0.14, 0.86),
+      new THREE.Vector3(side * 0.68, 0.02, 0.78),
+    ]);
+    const stache = new THREE.Mesh(new THREE.TubeGeometry(stacheCurve, 12, 0.075, 8, false), darkMat);
     headPivot.add(stache);
   });
 
-  // Mouth (scales open during shouts / attacks)
-  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.4 }));
-  mouth.scale.set(1.25, 0.35, 0.35);
-  mouth.position.set(0, -0.45, 0.91);
-  headPivot.add(mouth);
+  // Pointed villain goatee
+  const goatee = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 6), darkMat);
+  goatee.rotation.x = Math.PI + 0.18;
+  goatee.position.set(0, -0.82, 0.84);
+  headPivot.add(goatee);
 
-  // Expressive thick eyebrows
+  // Wide wicked toothy grin ("evilGrinGroup")
+  const evilGrinGroup = new THREE.Group();
+  evilGrinGroup.position.set(0, -0.46, 0.95);
+  const mouthCavity = new THREE.Mesh(
+    new THREE.BoxGeometry(0.86, 0.30, 0.18),
+    new THREE.MeshStandardMaterial({ color: 0x450a0a, roughness: 0.45 })
+  );
+  evilGrinGroup.add(mouthCavity);
+  const upperTeeth = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.095, 0.2), toothMat);
+  upperTeeth.position.set(0, 0.08, 0.02);
+  evilGrinGroup.add(upperTeeth);
+  const lowerTeeth = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.19), toothMat);
+  lowerTeeth.position.set(0, -0.085, 0.02);
+  evilGrinGroup.add(lowerTeeth);
+  // Corner fangs / wicked smirk tilt
+  [-0.36, 0.36].forEach((fx) => {
+    const corner = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.16), new THREE.MeshStandardMaterial({ color: 0x450a0a }));
+    corner.position.set(fx, 0.08, 0.01);
+    corner.rotation.z = fx > 0 ? 0.52 : -0.52;
+    evilGrinGroup.add(corner);
+  });
+  evilGrinGroup.rotation.z = -0.06;
+  headPivot.add(evilGrinGroup);
+
+  // Fierce V-angled thick black eyebrows
   const brows = [];
   [-1, 1].forEach((side) => {
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.13, 0.12), darkMat);
-    brow.position.set(side * 0.36, 0.46, 0.96);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.145, 0.14), darkMat);
+    brow.position.set(side * 0.36, 0.44, 1.02);
+    brow.rotation.z = side * 0.38; // inner corners sharply slammed down!
     headPivot.add(brow);
     brows.push({ mesh: brow, side });
   });
 
-  // Iconic round glasses with flashing lenses (white flash before attack / red in Phase 4)
+  // Narrow slanted villain black-framed glasses + glowing sinister slit pupils behind lenses!
   const glassesFlashMat = new THREE.MeshStandardMaterial({
-    color: 0xe0f2fe,
+    color: 0x0f172a,
     roughness: 0.08,
     metalness: 0.85,
+    transparent: true,
+    opacity: 0.58,
     emissive: 0xffffff,
-    emissiveIntensity: 0.2,
+    emissiveIntensity: 0.08,
   });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 }); // sickly gold -> blood red!
   const glassesGroup = new THREE.Group();
   [-0.38, 0.38].forEach((gx) => {
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 22), darkMat);
-    rim.position.set(gx, 0.18, 0.99);
-    glassesGroup.add(rim);
-    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.25, 18), glassesFlashMat);
-    lens.position.set(gx, 0.18, 0.985);
-    glassesGroup.add(lens);
+    const side = gx > 0 ? 1 : -1;
+    // Glowing sinister eye pupil behind tinted lens
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), pupilMat);
+    pupil.scale.set(0.85, 0.68, 0.45);
+    pupil.position.set(gx * 0.94, 0.18, 0.96);
+    glassesGroup.add(pupil);
+
+    // Narrow angular frame + tinted lens
+    const frame = new THREE.Group();
+    frame.position.set(gx, 0.2, 1.02);
+    frame.rotation.z = side * 0.16;
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.28, 0.03), glassesFlashMat);
+    frame.add(lens);
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.07, 0.06), darkMat);
+    topBar.position.y = 0.15;
+    frame.add(topBar);
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.055, 0.055), darkMat);
+    botBar.position.y = -0.14;
+    frame.add(botBar);
+    [-0.27, 0.27].forEach((ex) => {
+      const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.055), darkMat);
+      sideBar.position.x = ex;
+      frame.add(sideBar);
+    });
+    glassesGroup.add(frame);
   });
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.05), darkMat);
-  bridge.position.set(0, 0.19, 1.0);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.06), darkMat);
+  bridge.position.set(0, 0.2, 1.03);
   glassesGroup.add(bridge);
   headPivot.add(glassesGroup);
 
   // Phase 3-4 forehead anger vein
   const angerMark = new THREE.Group();
-  angerMark.position.set(0.62, 0.72, 0.82);
+  angerMark.position.set(0.66, 0.72, 0.86);
   angerMark.visible = false;
   [0, Math.PI / 2].forEach((rot) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.06), redMat);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.085, 0.06), redMat);
     m.rotation.z = rot + 0.78;
     angerMark.add(m);
   });
@@ -501,8 +593,8 @@ export function createChefBoss() {
   koEyes.visible = false;
   [-0.38, 0.38].forEach((gx) => {
     [0.78, -0.78].forEach((rot) => {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.08), darkMat);
-      bar.position.set(gx, 0.18, 1.03);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 0.08), darkMat);
+      bar.position.set(gx, 0.18, 1.06);
       bar.rotation.z = rot;
       koEyes.add(bar);
     });
@@ -510,24 +602,27 @@ export function createChefBoss() {
   headPivot.add(koEyes);
 
   const stunStars = new THREE.Group();
-  stunStars.position.set(0, 1.55, 0.25);
+  stunStars.position.set(0, 1.58, 0.25);
   stunStars.visible = false;
   const starMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
     const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), starMat);
-    star.position.set(Math.cos(a) * 1.45, Math.sin(a * 2) * 0.12, Math.sin(a) * 0.95);
+    star.position.set(Math.cos(a) * 1.48, Math.sin(a * 2) * 0.12, Math.sin(a) * 0.96);
     stunStars.add(star);
   }
   headPivot.add(stunStars);
 
-  // Detachable tall pleated chef hat (chefHat, Y = 7.1..8.75)
+  // Detachable tall pleated chef hat (chefHat, Y = 7.2..8.8)
   const chefHat = new THREE.Group();
-  chefHat.position.set(0, 7.15, 0);
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.92, 0.62, 18), coatMat);
+  chefHat.position.set(0, 7.22, 0.05);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.92, 0.62, 18), coatMat);
   band.position.y = 0.31;
   chefHat.add(band);
-  // Pleated puffy crown
+  // Menacing crimson ribbon band around hat base
+  const hatRibbon = new THREE.Mesh(new THREE.CylinderGeometry(0.97, 0.96, 0.14, 18), redMat);
+  hatRibbon.position.y = 0.12;
+  chefHat.add(hatRibbon);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const puff = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), coatMat);
@@ -539,17 +634,37 @@ export function createChefBoss() {
   chefHat.add(topCenter);
   group.add(chefHat);
 
-  // Arm joints (rightArm = viewer's left side -X, leftArm = viewer's right side +X)
+  // Long forward-reaching two-segment arms with black rubber seafood gloves
   const makeArm = (xPos) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(xPos, 5.1, 0.15);
-    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.45, 6, 10), coatMat);
-    sleeve.position.set(0, -0.75, 0.25);
-    sleeve.rotation.x = 0.32;
-    shoulder.add(sleeve);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), skinMat);
-    hand.position.set(0, -1.55, 0.55);
+    shoulder.position.set(xPos, 5.15, 0.2);
+
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.05, 6, 10), coatMat);
+    upperArm.position.set(0, -0.45, 0.42);
+    upperArm.rotation.x = 0.72;
+    upperArm.castShadow = true;
+    shoulder.add(upperArm);
+
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 8), coatMat);
+    elbow.position.set(0, -0.92, 0.88);
+    shoulder.add(elbow);
+
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.05, 6, 10), coatMat);
+    forearm.position.set(0, -1.2, 1.44);
+    forearm.rotation.x = 1.05;
+    forearm.castShadow = true;
+    shoulder.add(forearm);
+
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.26, 0.26, 10), cuffMat);
+    cuff.position.set(0, -1.36, 1.82);
+    cuff.rotation.x = 1.05;
+    shoulder.add(cuff);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), gloveMat);
+    hand.position.set(0, -1.48, 2.06);
+    hand.castShadow = true;
     shoulder.add(hand);
+
     bodyRoot.add(shoulder);
     return { shoulder, hand };
   };
@@ -558,37 +673,46 @@ export function createChefBoss() {
 
   return {
     group,
-    parts: { bodyRoot, headPivot, chefHat, rightArm, leftArm, glassesGroup, glassesFlashMat, angerMark, koEyes, stunStars, mouth, brows },
+    parts: { bodyRoot, headPivot, chefHat, rightArm, leftArm, glassesGroup, glassesFlashMat, pupilMat, angerMark, koEyes, stunStars, mouth: evilGrinGroup, brows },
     reset() {
+      group.position.set(0, 0, -6.8);
       bodyRoot.position.set(0, 0, 0);
       bodyRoot.rotation.set(0, 0, 0);
       headPivot.rotation.set(0, 0, 0);
-      chefHat.position.set(0, 7.15, 0);
+      chefHat.position.set(0, 7.22, 0.05);
       chefHat.rotation.set(0, 0, 0);
       koEyes.visible = false;
       glassesGroup.visible = true;
       stunStars.visible = false;
       angerMark.visible = false;
+      pupilMat.color.setHex(0xfbbf24);
+      glassesFlashMat.color.setHex(0x0f172a);
       glassesFlashMat.emissive.setHex(0xffffff);
-      glassesFlashMat.emissiveIntensity = 0.2;
+      glassesFlashMat.emissiveIntensity = 0.08;
+      evilGrinGroup.scale.set(1, 1, 1);
       rightArm.shoulder.rotation.set(0, 0, 0);
       leftArm.shoulder.rotation.set(0, 0, 0);
     },
     setMood(phase, flashAmount = 0) {
       brows.forEach(({ mesh, side }) => {
-        const angle = 0.14 + (phase - 1) * 0.14;
+        const angle = 0.36 + (phase - 1) * 0.065; // menacing V-angle getting sharper!
         mesh.rotation.z = side * angle;
-        mesh.position.y = 0.46 - (phase - 1) * 0.04;
+        mesh.position.y = 0.44 - (phase - 1) * 0.03;
       });
       angerMark.visible = phase >= 3;
+      if (phase >= 3) {
+        pupilMat.color.setHex(0xff1e38);
+      } else {
+        pupilMat.color.setHex(0xfbbf24);
+      }
       if (phase >= 4) {
-        glassesFlashMat.emissive.setHex(0xff2a2a);
-        glassesFlashMat.emissiveIntensity = 0.65 + flashAmount * 1.1;
+        glassesFlashMat.emissive.setHex(0xff1e38);
+        glassesFlashMat.emissiveIntensity = 0.48 + flashAmount * 1.1;
       } else {
         glassesFlashMat.emissive.setHex(0xffffff);
-        glassesFlashMat.emissiveIntensity = 0.15 + flashAmount * 1.25;
+        glassesFlashMat.emissiveIntensity = 0.08 + flashAmount * 1.15;
       }
-      mouth.scale.y = 0.35 + (phase >= 3 ? 0.3 : 0) + flashAmount * 0.45;
+      evilGrinGroup.scale.set(1 + flashAmount * 0.14, 0.95 + (phase - 1) * 0.1 + flashAmount * 0.38, 1);
     },
     setKO(active, time = 0) {
       koEyes.visible = active;
@@ -596,80 +720,119 @@ export function createChefBoss() {
       stunStars.visible = active;
       if (active) {
         stunStars.rotation.y = time * 4.8;
+        evilGrinGroup.scale.set(0.65, 1.35, 1);
       }
+    },
+    setBodyPose({ x = 0, leanForward = 0, twistY = 0 } = {}) {
+      group.position.x = Math.max(-4.4, Math.min(4.4, x));
+      bodyRoot.rotation.x = leanForward;
+      bodyRoot.rotation.y = twistY;
+    },
+    getHandWorldPos(side, outVec = new THREE.Vector3()) {
+      const arm = side === 'right' ? rightArm : leftArm;
+      return arm.hand.getWorldPosition(outVec);
     },
     aimArm(side, worldTarget) {
       const arm = side === 'right' ? rightArm : leftArm;
-      const shoulderWorld = new THREE.Vector3();
-      arm.shoulder.getWorldPosition(shoulderWorld);
-      const dir = new THREE.Vector3().subVectors(worldTarget, shoulderWorld);
-      const horiz = Math.hypot(dir.x, dir.z);
-      arm.shoulder.rotation.y = Math.atan2(dir.x, dir.z) * 0.45;
-      arm.shoulder.rotation.x = Math.max(-1.4, Math.min(0.6, -Math.atan2(dir.y, Math.max(0.5, horiz)) - 1.15));
+      arm.shoulder.getWorldPosition(_tmpShoulder);
+      _tmpDir.subVectors(worldTarget, _tmpShoulder);
+      const horiz = Math.hypot(_tmpDir.x, _tmpDir.z);
+      const yaw = Math.atan2(_tmpDir.x, Math.max(0.4, _tmpDir.z));
+      const pitch = Math.atan2(_tmpDir.y, Math.max(0.5, horiz));
+      // Rest vector from shoulder to hand is (0, -1.48, 2.06) -> rest pitch ≈ -0.623 rad
+      arm.shoulder.rotation.y = Math.max(-0.85, Math.min(0.85, yaw));
+      arm.shoulder.rotation.x = Math.max(-1.05, Math.min(0.52, -(pitch + 0.62)));
     },
   };
 }
 
+export function createDinerSquad() {
+  return buildDinerSquad(createScoopNet, createSeafoodTongs);
+}
+
 /**
- * 大撈網 (Scoop Net) with caughtAnchor inside net bag
+ * 大撈網 (Scoop Net) with dynamically connected shaft anchored straight into chef's gloved fist!
  */
 export function createScoopNet() {
   const group = new THREE.Group();
+  const shaftGroup = new THREE.Group();
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.92 });
-  const handleGrip = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 });
+  const handleGrip = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
 
   // Chrome rim hoop (radius 1.65) lying horizontally on XZ at local origin
-  const hoop = new THREE.Mesh(new THREE.TorusGeometry(1.65, 0.08, 10, 32), chromeMat);
+  const hoop = new THREE.Mesh(new THREE.TorusGeometry(1.65, 0.088, 10, 32), chromeMat);
   hoop.rotation.x = Math.PI / 2;
   hoop.castShadow = true;
   group.add(hoop);
+
+  // Rear chrome ferrule socket where shaft joins hoop
+  const mountNode = new THREE.Object3D();
+  mountNode.position.set(0, 0, -1.62);
+  group.add(mountNode);
+  const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 10), chromeMat);
+  ferrule.rotation.x = Math.PI / 2;
+  ferrule.position.set(0, 0, -1.7);
+  group.add(ferrule);
 
   // Mesh net bag hanging below hoop
   const bagGeo = new THREE.SphereGeometry(1.6, 16, 10, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5);
   const bagFill = new THREE.Mesh(
     bagGeo,
-    new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
   );
   bagFill.scale.y = 0.72;
   group.add(bagFill);
 
   const bagWire = new THREE.Mesh(
     bagGeo,
-    new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.55 })
+    new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.58 })
   );
   bagWire.scale.y = 0.73;
   group.add(bagWire);
 
-  // Long handle extending upward/back toward chef (-Z, +Y)
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 8.2, 10), chromeMat);
-  pole.position.set(0, 2.2, -4.6);
-  pole.rotation.x = Math.PI / 2 + 0.45;
-  group.add(pole);
-
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 1.4, 10), handleGrip);
-  grip.position.set(0, 3.85, -7.85);
-  grip.rotation.x = Math.PI / 2 + 0.45;
-  group.add(grip);
+  // Continuous stainless shaft bridged straight from chef hand -> hoop ferrule
+  const shaftMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 1.0, 10), chromeMat);
+  shaftGroup.add(shaftMesh);
+  const gripMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.85, 10), handleGrip);
+  shaftGroup.add(gripMesh);
 
   // Anchor node where scooped AI seafood wiggle inside the net
   const caughtAnchor = new THREE.Group();
   caughtAnchor.position.set(0, -0.42, 0);
   group.add(caughtAnchor);
 
-  group.visible = false;
-  return { group, caughtAnchor };
+  return {
+    group,
+    shaftGroup,
+    caughtAnchor,
+    connectToHand(handWorldPos) {
+      group.updateMatrixWorld(true);
+      mountNode.getWorldPosition(_tmpMount);
+      connectShaft(shaftMesh, gripMesh, handWorldPos, _tmpMount);
+    },
+  };
 }
 
 /**
- * 不鏽鋼長柄海鮮夾 (Stainless Steel Seafood Tongs)
+ * 不鏽鋼長柄海鮮夾 (Stainless Steel Seafood Tongs) physically gripped by chef's left hand!
  */
 export function createSeafoodTongs() {
   const group = new THREE.Group();
+  const shaftGroup = new THREE.Group();
   const steelMat = new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.14, metalness: 0.94 });
+  const handleGrip = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45 });
 
-  // Pivots at top handle spring, extending downward toward target (0,0,0)
+  // Compact menacing serrated pincer head (y = 0..1.95)
+  const hingeNode = new THREE.Object3D();
+  hingeNode.position.set(0, 1.95, 0);
+  group.add(hingeNode);
+
+  const springCap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.28, 10), steelMat);
+  springCap.position.set(0, 1.95, 0);
+  group.add(springCap);
+
   const topPivot = new THREE.Group();
-  topPivot.position.set(0, 5.8, -1.6);
+  topPivot.position.set(0, 1.92, 0);
   group.add(topPivot);
 
   const leftProng = new THREE.Group();
@@ -677,40 +840,49 @@ export function createSeafoodTongs() {
   topPivot.add(leftProng, rightProng);
 
   const buildProng = (prong, side) => {
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 6.2, 0.09), steelMat);
-    shaft.position.set(side * 0.28, -3.0, 0.85);
-    shaft.rotation.x = -0.26;
-    shaft.castShadow = true;
-    prong.add(shaft);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.95, 0.1), steelMat);
+    arm.position.set(side * 0.24, -0.95, 0);
+    arm.rotation.z = side * 0.08;
+    arm.castShadow = true;
+    prong.add(arm);
 
-    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.92, 0.12), steelMat);
-    tip.position.set(side * 0.34, -5.8, 1.55);
-    tip.rotation.x = -0.22;
-    prong.add(tip);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.22), steelMat);
+    jaw.position.set(side * 0.34, -1.75, 0);
+    prong.add(jaw);
 
-    // Serrated teeth inside claw
     for (let i = 0; i < 4; i++) {
-      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 4), steelMat);
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.22, 4), steelMat);
       tooth.rotation.z = side * Math.PI / 2;
-      tooth.position.set(side * 0.12, -5.5 - i * 0.18, 1.56);
+      tooth.position.set(side * 0.12, -1.52 - i * 0.15, 0);
       prong.add(tooth);
     }
   };
   buildProng(leftProng, -1);
   buildProng(rightProng, 1);
 
+  // Continuous stainless shaft bridged straight from chef left hand -> tongs spring hinge
+  const shaftMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.072, 1.0, 10), steelMat);
+  shaftGroup.add(shaftMesh);
+  const gripMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.85, 10), handleGrip);
+  shaftGroup.add(gripMesh);
+
   const caughtAnchor = new THREE.Group();
-  caughtAnchor.position.set(0, -0.1, 0);
+  caughtAnchor.position.set(0, 0.15, 0);
   group.add(caughtAnchor);
 
-  group.visible = false;
   return {
     group,
+    shaftGroup,
     caughtAnchor,
     setOpenAmount(amount) {
       const a = Math.max(0, Math.min(1, amount));
-      leftProng.rotation.z = -a * 0.22;
-      rightProng.rotation.z = a * 0.22;
+      leftProng.rotation.z = -a * 0.34;
+      rightProng.rotation.z = a * 0.34;
+    },
+    connectToHand(handWorldPos) {
+      group.updateMatrixWorld(true);
+      hingeNode.getWorldPosition(_tmpMount);
+      connectShaft(shaftMesh, gripMesh, handWorldPos, _tmpMount);
     },
   };
 }
