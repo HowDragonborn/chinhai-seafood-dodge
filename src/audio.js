@@ -57,6 +57,66 @@ export class SoundEngine {
     this.stepIndex = 0;
     this.nextNoteTime = 0;
     this.schedulerTimer = null;
+
+    // Optional Web Audio stream recording hook (only active with ?recAudio=1)
+    this._recWanted = false;
+    this._recDest = null;
+    this._mediaRecorder = null;
+    this._recChunks = [];
+  }
+
+  enableRecorder() {
+    this._recWanted = true;
+    this.unlock();
+    this._ensureRecorderStarted();
+  }
+
+  _ensureRecorderStarted() {
+    if (!this._recWanted || this._mediaRecorder || !this.ctx || !this.masterGain) return;
+    if (typeof MediaRecorder === 'undefined' || !this.ctx.createMediaStreamDestination) return;
+    try {
+      this._recDest = this.ctx.createMediaStreamDestination();
+      this.masterGain.connect(this._recDest);
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : 'audio/webm';
+      this._recChunks = [];
+      this._mediaRecorder = new MediaRecorder(this._recDest.stream, { mimeType: mime });
+      this._mediaRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) this._recChunks.push(ev.data);
+      };
+      this._mediaRecorder.start(100);
+    } catch {
+      this._mediaRecorder = null;
+    }
+  }
+
+  async stopAndExportBase64() {
+    if (!this._mediaRecorder) return '';
+    const rec = this._mediaRecorder;
+    return new Promise((resolve) => {
+      const finish = () => {
+        const blob = new Blob(this._recChunks, { type: rec.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = String(reader.result || '');
+          const idx = dataUrl.indexOf(',');
+          resolve(idx >= 0 ? dataUrl.slice(idx + 1) : '');
+        };
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      };
+      if (rec.state === 'inactive') {
+        finish();
+        return;
+      }
+      rec.onstop = finish;
+      try {
+        rec.stop();
+      } catch {
+        finish();
+      }
+    });
   }
 
   unlock() {
@@ -81,6 +141,7 @@ export class SoundEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    this._ensureRecorderStarted();
   }
 
   _createNoiseBuffer(durationSec) {

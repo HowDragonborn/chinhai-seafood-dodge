@@ -1,4 +1,4 @@
-import { PHASE_META } from '../game/chefAI.js';
+import { PHASE_META, TOTAL_SURVIVAL_SEC } from '../game/chefAI.js';
 import { TOTAL_AI_COUNT } from '../game/aiSeafood.js';
 
 const PUBLIC_GAME_URL = 'https://howdragonborn.github.io/chinhai-seafood-dodge/';
@@ -70,7 +70,7 @@ export class GameHUD {
 
           <div class="hud-right-group">
             <div class="hud-stats-row">
-              <div class="stat-pill">⏱ <span id="hud-time">0.0s</span></div>
+              <div class="stat-pill" id="hud-time-pill">⏱ 倒數 <span id="hud-time">${TOTAL_SURVIVAL_SEC.toFixed(1)}s</span></div>
               <div class="stat-pill">⚡ 擦網 <span id="hud-nearmiss">0</span></div>
               <button id="btn-mute-hud" class="btn-sound" type="button">🔊 緊張 BGM</button>
             </div>
@@ -96,7 +96,7 @@ export class GameHUD {
           <h1 class="title-main">千海大逃亡：撈擊水產</h1>
           <p class="title-sub">
             你轉生成為池入面最肥美嘅<strong>爆膏大頭蝦</strong>！<br>
-            撐到其餘 ${TOTAL_AI_COUNT} 隻同伴全部被撈光，就<strong>飛出水面 KO 大廚</strong>；中招就即刻<strong>落鍋變料理</strong>！
+            撐足 <strong>45 秒</strong>等其餘 ${TOTAL_AI_COUNT} 隻同伴全部被撈光，就<strong>飛出水面 KO 大廚</strong>；中招就即刻<strong>落鍋變料理</strong>！
           </p>
           <div class="title-actions">
             <button id="btn-start" class="btn-primary" type="button">🦐 落池逃亡！</button>
@@ -116,6 +116,7 @@ export class GameHUD {
     this.remainEl = this.root.querySelector('#hud-remain');
     this.remainBar = this.root.querySelector('#remain-bar');
     this.phaseBadge = this.root.querySelector('#phase-badge');
+    this.timePill = this.root.querySelector('#hud-time-pill');
     this.timeEl = this.root.querySelector('#hud-time');
     this.nearMissEl = this.root.querySelector('#hud-nearmiss');
     this.dashBar = this.root.querySelector('#dash-bar');
@@ -175,11 +176,15 @@ export class GameHUD {
     this.mobileDashBtn.classList.add('hidden');
   }
 
-  updateStats(remaining, elapsed, nearMisses, dashReadyRatio) {
+  updateStats(remaining, timeLeftSec, nearMisses, dashReadyRatio) {
     this.remainEl.textContent = String(remaining);
     const pct = Math.max(0, Math.min(100, (remaining / TOTAL_AI_COUNT) * 100));
     this.remainBar.style.width = `${pct}%`;
-    this.timeEl.textContent = `${elapsed.toFixed(1)}s`;
+    this.timeEl.textContent = `${timeLeftSec.toFixed(1)}s`;
+    if (this.timePill) {
+      this.timePill.classList.toggle('warn-time', timeLeftSec < 15 && timeLeftSec >= 10);
+      this.timePill.classList.toggle('urgent-time', timeLeftSec < 10);
+    }
     this.nearMissEl.textContent = String(nearMisses);
     this.dashBar.style.width = `${Math.round(Math.max(0, Math.min(1, dashReadyRatio)) * 100)}%`;
   }
@@ -254,7 +259,7 @@ export class GameHUD {
     const shareBtn = this.resultOverlay.querySelector('#btn-threads-share');
     shareBtn.addEventListener('click', () => {
       const shareUrl = getShareUrl();
-      const text = `我喺《千海大逃亡》做爆膏大頭蝦撐足 ${stats.elapsed.toFixed(1)} 秒（極限擦網 ${stats.nearMisses} 次），捱到全池 19 隻同伴被撈光成功飛出水面 KO 大廚！🦐🥊🏆\n你撐唔撐到最後？即刻落池試玩👇\n${shareUrl}`;
+      const text = `我喺《千海大逃亡》做爆膏大頭蝦撐足 ${Math.round(TOTAL_SURVIVAL_SEC)} 秒（極限擦網 ${stats.nearMisses} 次），捱到全池 19 隻同伴被撈光成功飛出水面 KO 大廚！🦐🥊🏆\n你撐唔撐到最後？即刻落池試玩👇\n${shareUrl}`;
       shareToThreads(text, shareBtn);
     });
   }
@@ -288,7 +293,8 @@ export class GameHUD {
     const shareBtn = this.resultOverlay.querySelector('#btn-threads-share');
     shareBtn.addEventListener('click', () => {
       const shareUrl = getShareUrl();
-      const text = `我喺《千海大逃亡》撐咗 ${stats.elapsed.toFixed(1)} 秒，仲差 ${stats.remaining} 隻同伴就反殺，結果中招變咗「${info.name}」😭🦐🍲\n你撐唔撐到打敗大廚？即刻落池試玩👇\n${shareUrl}`;
+      const remainSec = Math.max(0, TOTAL_SURVIVAL_SEC - stats.elapsed).toFixed(1);
+      const text = `我喺《千海大逃亡》撐咗 ${stats.elapsed.toFixed(1)} 秒，仲差 ${remainSec} 秒（剩 ${stats.remaining} 隻同伴）就反殺，結果中招變咗「${info.name}」😭🦐🍲\n你撐唔撐到打敗大廚？即刻落池試玩👇\n${shareUrl}`;
       shareToThreads(text, shareBtn);
     });
   }

@@ -3,7 +3,7 @@ import { SoundEngine } from './audio.js';
 import { createGiantPrawn, createCookedDishStudio } from './models/seafoodModels.js';
 import { TANK, createChinhaiTank, createChefBoss, createScoopNet, createSeafoodTongs } from './models/chefAndTank.js';
 import { AISeafoodManager, TOTAL_AI_COUNT } from './game/aiSeafood.js';
-import { ChefAIDirector } from './game/chefAI.js';
+import { ChefAIDirector, TOTAL_SURVIVAL_SEC } from './game/chefAI.js';
 import { CutsceneDirector } from './game/cutscenes.js';
 import { GameHUD } from './ui/hud.js';
 
@@ -128,6 +128,7 @@ let elapsed = 0;
 let nearMisses = 0;
 let lastRemaining = TOTAL_AI_COUNT;
 let time = 0;
+let forcedNextLoseDish = null;
 
 // HUD
 const hud = new GameHUD(uiRoot, {
@@ -207,7 +208,7 @@ function startGame() {
   gameState = 'PLAYING';
   hud.showPlaying();
   hud.setPhase(1);
-  hud.updateStats(TOTAL_AI_COUNT, 0, 0, 1);
+  hud.updateStats(TOTAL_AI_COUNT, TOTAL_SURVIVAL_SEC, 0, 1);
   chefAI.start();
   audio.startBgm();
 }
@@ -220,11 +221,13 @@ function triggerWin(skipIntro = false) {
 }
 
 function triggerLose(tool = net, forcedDishIdx = null, skipIntro = false) {
+  const chosenDish = forcedDishIdx !== null ? forcedDishIdx : forcedNextLoseDish;
+  forcedNextLoseDish = null;
   lastRemaining = aiManager.getAliveCount();
   gameState = 'LOSE_CUTSCENE';
   chefAI.stop();
   hud.showCutsceneMode();
-  cutscenes.startLose({ elapsed, nearMisses }, tool, forcedDishIdx, skipIntro);
+  cutscenes.startLose({ elapsed, nearMisses }, tool, chosenDish, skipIntro);
 }
 
 function triggerDash() {
@@ -385,12 +388,36 @@ window.addEventListener('resize', () => {
   }
 });
 
-// Boot scene & check QA demo URL parameters
+// Boot scene & check QA demo / promo recording URL parameters
 resetEntities();
 const params = new URLSearchParams(window.location.search);
 const demoMode = params.get('demo');
+if (params.get('recAudio') === '1') {
+  audio.enableRecorder();
+  window.__promoApi = {
+    getSnapshot: () => ({
+      gameState,
+      elapsed,
+      remaining: aiManager.getAliveCount(),
+      nearMisses,
+      dishIndex: dishStudio.getDishIndex(),
+      player: { x: player.pos.x, z: player.pos.z, dashCooldown: player.dashCooldown },
+      warnings: chefAI.getActiveWarnings().map((w) => ({
+        type: w.type,
+        x: w.x ?? 0,
+        z: w.z ?? w.laneZ ?? 0,
+        radius: w.radius ?? w.halfDepth ?? 1.5,
+        timeLeft: Math.max(0, w.telegraph - w.elapsed),
+      })),
+    }),
+    forceNextLoseDish: (idx) => {
+      forcedNextLoseDish = Number(idx);
+    },
+    stopAudioBase64: () => audio.stopAndExportBase64(),
+  };
+}
 if (demoMode === 'win') {
-  elapsed = 56.4;
+  elapsed = TOTAL_SURVIVAL_SEC;
   nearMisses = 7;
   // Clear AI into basket look
   aiManager.entities.forEach((e) => {
@@ -506,7 +533,7 @@ function animate(now) {
     });
 
     aiManager.update(dt, time, activeWarnings, chefAI.getTargetedIds());
-    chefAI.update(dt, time, player);
+    chefAI.update(dt, time, player, elapsed);
 
     // Subtle dynamic camera follow for extra depth & punch
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -519,9 +546,15 @@ function animate(now) {
 
     const remaining = aiManager.getAliveCount();
     const dashReadyRatio = 1 - player.dashCooldown / player.dashCooldownMax;
-    hud.updateStats(remaining, elapsed, nearMisses, dashReadyRatio);
+    const timeLeft = Math.max(0, TOTAL_SURVIVAL_SEC - elapsed);
+    hud.updateStats(remaining, timeLeft, nearMisses, dashReadyRatio);
 
-    if (remaining === 0 && gameState === 'PLAYING') {
+    if (gameState === 'PLAYING' && (remaining === 0 || elapsed >= TOTAL_SURVIVAL_SEC)) {
+      // Safety net: clear any straggler at 45.0s so player always wins on schedule
+      aiManager.getAlive().forEach((e) => {
+        e.state = 'BASKET';
+        e.model.group.visible = false;
+      });
       triggerWin();
     }
   } else if (gameState === 'WIN_CUTSCENE' || gameState === 'LOSE_CUTSCENE') {

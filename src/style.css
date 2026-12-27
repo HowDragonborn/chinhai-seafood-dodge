@@ -155,6 +155,36 @@ body {
   margin-left: 4px;
 }
 
+.stat-pill.warn-time {
+  border-color: #fb923c;
+  background: rgba(67, 20, 7, 0.82);
+}
+
+.stat-pill.warn-time span {
+  color: #fdba74;
+}
+
+.stat-pill.urgent-time {
+  border-color: #ef4444;
+  background: rgba(127, 29, 29, 0.9);
+  animation: urgent-pulse 0.55s ease-in-out infinite alternate;
+}
+
+.stat-pill.urgent-time span {
+  color: #fef08a;
+}
+
+@keyframes urgent-pulse {
+  from {
+    transform: scale(1);
+    box-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
+  }
+  to {
+    transform: scale(1.06);
+    box-shadow: 0 0 18px rgba(239, 68, 68, 0.88);
+  }
+}
+
 .btn-sound {
   pointer-events: auto;
   cursor: pointer;

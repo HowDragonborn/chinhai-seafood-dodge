@@ -24,11 +24,13 @@ function makeSweepArrowTexture() {
   return tex;
 }
 
+export const TOTAL_SURVIVAL_SEC = 45.0;
+
 export const PHASE_META = {
   1: { name: '階段一 · 熱身單網撈', color: '#38bdf8' },
   2: { name: '階段二 · 鐵夾連擊', color: '#facc15' },
   3: { name: '階段三 · 雙手＋橫掃大網', color: '#fb923c' },
-  4: { name: '階段四 · 放題殺紅眼！', color: '#ef4444' },
+  4: { name: '階段四 · 最後 10 秒殺紅眼！', color: '#ef4444' },
 };
 
 export class ChefAIDirector {
@@ -54,11 +56,25 @@ export class ChefAIDirector {
     this.scene.add(this.warningGroup);
   }
 
-  getPhaseFromRemaining(rem) {
-    if (rem >= 14) return 1;
-    if (rem >= 8) return 2;
-    if (rem >= 3) return 3;
+  getPhaseFromElapsed(elapsed) {
+    if (elapsed < 11) return 1;
+    if (elapsed < 23) return 2;
+    if (elapsed < 35) return 3;
     return 4;
+  }
+
+  getTargetRemaining(elapsed) {
+    if (elapsed >= TOTAL_SURVIVAL_SEC - 0.7) return 0;
+    const total = this.aiManager.entities.length || 19;
+    return Math.ceil(total * Math.max(0, 1 - elapsed / TOTAL_SURVIVAL_SEC));
+  }
+
+  getMaxCatchAllowed(elapsed, defaultMax) {
+    const alive = this.aiManager.getAliveCount();
+    const target = this.getTargetRemaining(elapsed);
+    const budget = Math.max(0, alive - target);
+    if (budget <= 0) return 0;
+    return Math.min(budget, elapsed >= 43.0 ? alive : Math.min(2, defaultMax));
   }
 
   reset() {
@@ -308,73 +324,71 @@ export class ChefAIDirector {
     });
   }
 
-  _spawnWave(playerPos, playerVel) {
+  _spawnWave(playerPos, playerVel, elapsed = 0) {
     const alive = this.aiManager.getAlive();
     if (alive.length === 0) return;
 
+    const budget = Math.max(0, alive.length - this.getTargetRemaining(elapsed));
     const cluster = this._pickDensestClusterTarget(alive);
     const leadX = playerPos.x + playerVel.x * 0.34;
     const leadZ = playerPos.z + playerVel.z * 0.34;
+    const forceClear = elapsed >= 43.0;
+    const shouldClear = forceClear || (budget > 0 && Math.random() < 0.78);
 
     if (this.phase === 1) {
-      // Alternating: mostly clearing clusters so game flows cleanly, mixed with player pressure
-      const roll = Math.random();
-      if (roll < 0.65) {
-        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.95, 0.95, cluster.ids, 'net');
+      if (shouldClear) {
+        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.95, 0.92, cluster.ids, 'net');
       } else {
-        this._spawnCircleAttack('net', leadX, leadZ, 1.85, 0.98, [], 'net');
+        this._spawnCircleAttack('net', leadX, leadZ, 1.85, 0.92, [], 'net');
       }
       this.waveTimer = 1.38;
     } else if (this.phase === 2) {
       const roll = Math.random();
-      if (roll < 0.45) {
-        // Cluster net drop + tong snap near player
-        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.9, 0.85, cluster.ids, 'net');
-        this._spawnCircleAttack('tong', leadX, leadZ, 1.35, 0.82, [], 'tongs');
-      } else if (roll < 0.78) {
-        this._spawnCircleAttack('tong', cluster.x, cluster.z, 1.45, 0.76, cluster.ids, 'tongs');
-        this._spawnCircleAttack('tong', leadX + (Math.random() - 0.5) * 1.1, leadZ + (Math.random() - 0.5) * 1.0, 1.35, 1.08, [], 'extra');
+      if (shouldClear && roll < 0.55) {
+        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.9, 0.78, cluster.ids, 'net');
+        this._spawnCircleAttack('tong', leadX, leadZ, 1.35, 0.80, [], 'tongs');
+      } else if (roll < 0.82) {
+        this._spawnCircleAttack('tong', leadX, leadZ, 1.38, 0.78, shouldClear ? cluster.ids : [], 'tongs');
+        this._spawnCircleAttack('tong', leadX + (Math.random() - 0.5) * 1.4, leadZ + (Math.random() - 0.5) * 1.2, 1.35, 1.04, [], 'extra');
       } else {
-        this._spawnCircleAttack('net', cluster.x, cluster.z, 2.0, 0.82, cluster.ids, 'net');
+        this._spawnCircleAttack('net', leadX, leadZ, 1.95, 0.80, shouldClear ? cluster.ids : [], 'net');
       }
-      this.waveTimer = 1.15;
+      this.waveTimer = 1.12;
     } else if (this.phase === 3) {
       const roll = Math.random();
-      if (roll < 0.42) {
-        // Huge horizontal sweep forcing player dash!
-        const targetZ = Math.random() < 0.5 ? playerPos.z : cluster.z;
+      if (roll < 0.45) {
+        const targetZ = Math.random() < 0.55 ? playerPos.z : cluster.z;
         const laneZ = Math.max(-TANK.PLAY_Z + 1.5, Math.min(TANK.PLAY_Z - 1.5, targetZ));
-        this._spawnSweepAttack(laneZ, 1.5, 1.02, Math.random() < 0.5 ? 1 : -1);
-        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.85, 0.92, cluster.ids, 'net');
+        this._spawnSweepAttack(laneZ, 1.5, 0.98, Math.random() < 0.5 ? 1 : -1);
+        this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 1.85, 0.82, shouldClear ? cluster.ids : [], 'net');
       } else {
-        // Dual strike
-        this._spawnCircleAttack('net', cluster.x, cluster.z, 1.95, 0.78, cluster.ids, 'net');
+        this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 1.92, 0.76, shouldClear ? cluster.ids : [], 'net');
         this._spawnCircleAttack('tong', leadX, leadZ, 1.42, 0.72, [], 'tongs');
       }
-      this.waveTimer = 1.02;
+      this.waveTimer = 0.95;
     } else {
-      // Phase 4: FRENZY! Force-lock remaining 1-2 AI seafood + relentless chase on player!
-      this._spawnCircleAttack('net', cluster.x, cluster.z, 2.05, 0.68, cluster.ids, 'net');
+      // Phase 4 (last 10 seconds): FRENZY! Force-clear remaining AI & relentless chase!
+      this._spawnCircleAttack('net', shouldClear ? cluster.x : leadX, shouldClear ? cluster.z : leadZ, 2.02, 0.64, cluster.ids, 'net');
       this._spawnCircleAttack('tong', leadX, leadZ, 1.4, 0.64, [], 'tongs');
-      if (Math.random() < 0.48) {
+      if (Math.random() < 0.52) {
         this._spawnSweepAttack(
           Math.max(-TANK.PLAY_Z + 1.5, Math.min(TANK.PLAY_Z - 1.5, playerPos.z)),
           1.45,
-          0.92,
+          0.88,
           Math.random() < 0.5 ? 1 : -1
         );
       } else {
         this._spawnCircleAttack(
           'tong',
-          playerPos.x + (Math.random() - 0.5) * 1.8,
-          playerPos.z + (Math.random() - 0.5) * 1.8,
-          1.32,
-          0.94,
+          playerPos.x + (Math.random() - 0.5) * 1.6,
+          playerPos.z + (Math.random() - 0.5) * 1.6,
+          1.34,
+          0.88,
           [],
           'extra'
         );
       }
-      this.waveTimer = 0.88;
+      this.waveTimer = 0.80;
     }
   }
 
@@ -393,7 +407,7 @@ export class ChefAIDirector {
     return s;
   }
 
-  update(dt, time, player) {
+  update(dt, time, player, elapsed = 0) {
     // Update splash rings even after stopping
     for (let i = this.splashRings.length - 1; i >= 0; i--) {
       const r = this.splashRings[i];
@@ -409,9 +423,9 @@ export class ChefAIDirector {
 
     if (!this.active) return;
 
-    // Update dynamic phase based on remaining AI companions
+    // Update dynamic phase driven by 45-second survival elapsed time
     const rem = this.aiManager.getAliveCount();
-    const newPhase = this.getPhaseFromRemaining(rem);
+    const newPhase = this.getPhaseFromElapsed(elapsed);
     if (newPhase !== this.phase) {
       this.phase = newPhase;
       this.audio.setPhase(newPhase);
@@ -427,7 +441,7 @@ export class ChefAIDirector {
 
     this.waveTimer -= dt;
     if (this.waveTimer <= 0 && rem > 0) {
-      this._spawnWave(player.pos, player.vel);
+      this._spawnWave(player.pos, player.vel, elapsed);
     }
 
     // Drive every active attack telegraph & strike animation
@@ -477,21 +491,24 @@ export class ChefAIDirector {
             }
           }
 
-          // Capture AI seafood caught in sweep path
-          const minX = Math.min(a.prevX, a.curX) - 0.6;
-          const maxX = Math.max(a.prevX, a.curX) + 0.6;
-          const midX = (minX + maxX) / 2;
-          const halfW = (maxX - minX) / 2;
-          const caught = this.aiManager.captureInSweep(
-            midX,
-            a.laneZ - a.halfDepth,
-            a.laneZ + a.halfDepth,
-            halfW,
-            this.net.caughtAnchor,
-            3
-          );
-          if (caught.length > 0 && this.cb.onCrittersScooped) {
-            this.cb.onCrittersScooped(caught);
+          // Capture AI seafood caught in sweep path (budget-gated for 45s pacing!)
+          const sweepAllowed = this.getMaxCatchAllowed(elapsed, 2);
+          if (sweepAllowed > 0) {
+            const minX = Math.min(a.prevX, a.curX) - 0.6;
+            const maxX = Math.max(a.prevX, a.curX) + 0.6;
+            const midX = (minX + maxX) / 2;
+            const halfW = (maxX - minX) / 2;
+            const caught = this.aiManager.captureInSweep(
+              midX,
+              a.laneZ - a.halfDepth,
+              a.laneZ + a.halfDepth,
+              halfW,
+              this.net.caughtAnchor,
+              sweepAllowed
+            );
+            if (caught.length > 0 && this.cb.onCrittersScooped) {
+              this.cb.onCrittersScooped(caught);
+            }
           }
 
           if (t >= 1) {
@@ -574,11 +591,14 @@ export class ChefAIDirector {
             if (this.cb.onNearMiss) this.cb.onNearMiss();
           }
 
-          // Capture AI seafood in radius
-          const anchor = a.toolRole === 'tongs' ? this.tongs.caughtAnchor : this.net.caughtAnchor;
-          const caught = this.aiManager.captureInVolume(a.x, a.z, a.radius, anchor, a.type === 'tong' ? 2 : 4);
-          if (caught.length > 0 && this.cb.onCrittersScooped) {
-            this.cb.onCrittersScooped(caught);
+          // Capture AI seafood in radius (budget-gated for smooth 45s pacing!)
+          const allowed = this.getMaxCatchAllowed(elapsed, a.type === 'tong' ? 1 : 2);
+          if (allowed > 0) {
+            const anchor = a.toolRole === 'tongs' ? this.tongs.caughtAnchor : this.net.caughtAnchor;
+            const caught = this.aiManager.captureInVolume(a.x, a.z, a.radius, anchor, allowed);
+            if (caught.length > 0 && this.cb.onCrittersScooped) {
+              this.cb.onCrittersScooped(caught);
+            }
           }
         }
 
