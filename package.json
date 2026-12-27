@@ -1,0 +1,18 @@
+{
+  "name": "chinhai-seafood-dodge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "千海大逃亡：撈擊水產 — 香港千海水產 × 斬擊豆腐 3D Three.js 網頁小遊戲（爆膏大頭蝦篇）",
+  "scripts": {
+    "dev": "vite --port 5179 --host",
+    "build": "vite build",
+    "preview": "vite preview --port 5179 --host"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

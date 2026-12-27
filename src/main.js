@@ -1,0 +1,535 @@
+import * as THREE from 'three';
+import { SoundEngine } from './audio.js';
+import { createGiantPrawn, createCookedDishStudio } from './models/seafoodModels.js';
+import { TANK, createChinhaiTank, createChefBoss, createScoopNet, createSeafoodTongs } from './models/chefAndTank.js';
+import { AISeafoodManager, TOTAL_AI_COUNT } from './game/aiSeafood.js';
+import { ChefAIDirector } from './game/chefAI.js';
+import { CutsceneDirector } from './game/cutscenes.js';
+import { GameHUD } from './ui/hud.js';
+
+const NEAR_MISS_QUOTES = [
+  '差啲變白灼！好險！',
+  '蝦尾彈射靚閃！',
+  '大廚空撈！',
+  '爆膏神操作！',
+  '極限擦網 -0.6s CD！',
+];
+
+const canvas = document.getElementById('game-canvas');
+const uiRoot = document.getElementById('ui-root');
+
+// Renderer setup
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x111a26);
+scene.fog = new THREE.FogExp2(0x111a26, 0.016);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 140);
+
+function applyBaseCameraLayout() {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  if (aspect < 0.85) {
+    camera.fov = 66;
+    camera.position.set(0, 10.6, 18.8);
+  } else {
+    camera.fov = 52;
+    camera.position.set(0, 9.2, 15.2);
+  }
+  camera.updateProjectionMatrix();
+  camera.lookAt(0, 3.15, -2.6);
+}
+applyBaseCameraLayout();
+
+// Lighting rig
+const hemiLight = new THREE.HemisphereLight(0x9be7ff, 0x164e63, 1.05);
+scene.add(hemiLight);
+
+const mainSpot = new THREE.SpotLight(0xfff4dc, 120, 42, Math.PI * 0.44, 0.42, 1.15);
+mainSpot.position.set(0, 14.5, 5.5);
+mainSpot.castShadow = true;
+mainSpot.shadow.mapSize.set(1024, 1024);
+mainSpot.shadow.bias = -0.0005;
+mainSpot.target.position.set(0, 0, -1.0);
+scene.add(mainSpot);
+scene.add(mainSpot.target);
+
+const warmBackLeft = new THREE.PointLight(0xff6b4a, 38, 22, 1.4);
+warmBackLeft.position.set(-10, 7.2, -5.5);
+scene.add(warmBackLeft);
+
+const warmBackRight = new THREE.PointLight(0xffaa5a, 36, 22, 1.4);
+warmBackRight.position.set(10, 7.2, -5.5);
+scene.add(warmBackRight);
+
+const tankGlow = new THREE.PointLight(0x38bdf8, 28, 18, 1.5);
+tankGlow.position.set(0, 2.2, 2.8);
+scene.add(tankGlow);
+
+// World entities
+const audio = new SoundEngine();
+const unlockAudioOnce = () => audio.unlock();
+window.addEventListener('touchstart', unlockAudioOnce, { once: true, passive: true });
+window.addEventListener('pointerdown', unlockAudioOnce, { once: true, passive: true });
+const tank = createChinhaiTank();
+scene.add(tank.group);
+
+const chef = createChefBoss();
+scene.add(chef.group);
+
+const net = createScoopNet();
+scene.add(net.group);
+
+const tongs = createSeafoodTongs();
+scene.add(tongs.group);
+
+const dishStudio = createCookedDishStudio();
+scene.add(dishStudio.group);
+
+const playerModel = createGiantPrawn({ isPlayer: true, isCooked: false });
+playerModel.group.scale.setScalar(1.08);
+scene.add(playerModel.group);
+
+const aiManager = new AISeafoodManager(scene, tank.catchBasket);
+
+// Dash water-burst rings pool
+const dashRings = [];
+function spawnDashBurst(x, y, z) {
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.28, 0.45, 24).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x38f9d7, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+  );
+  ring.position.set(x, y, z);
+  scene.add(ring);
+  dashRings.push({ mesh: ring, t: 0 });
+}
+
+// Game State
+const player = {
+  pos: new THREE.Vector3(0, 0.65, 1.5),
+  vel: new THREE.Vector3(0, 0, 0),
+  facing: 0,
+  baseSpeed: 6.2,
+  dashTimer: 0,
+  dashCooldown: 0,
+  dashCooldownMax: 1.8,
+  invulnTimer: 0,
+  dashDir: new THREE.Vector3(0, 0, -1),
+};
+
+let gameState = 'TITLE'; // TITLE | PLAYING | WIN_CUTSCENE | LOSE_CUTSCENE
+let elapsed = 0;
+let nearMisses = 0;
+let lastRemaining = TOTAL_AI_COUNT;
+let time = 0;
+
+// HUD
+const hud = new GameHUD(uiRoot, {
+  onStart: () => startGame(),
+  onRestart: () => startGame(),
+  onToggleMute: () => {
+    audio.unlock();
+    audio.setMuted(!audio.isMuted());
+    hud.setMuteUI(audio.isMuted());
+  },
+  onSwitchDish: () => {
+    const next = (dishStudio.getDishIndex() + 1) % 3;
+    dishStudio.showDish(next);
+    hud.showLoseResult(next, { elapsed, nearMisses, remaining: lastRemaining });
+  },
+  onMobileDash: () => triggerDash(),
+});
+
+const cutscenes = new CutsceneDirector(scene, camera, playerModel, chef, dishStudio, audio, {
+  onShowBanner: (txt) => hud.setBanner(txt),
+  onHideBanner: () => hud.setBanner(''),
+  onWhiteFlash: (op) => hud.setWhiteFlash(op),
+  onSteamTransition: (op) => hud.setSteam(op),
+  onWinResult: (stats) => hud.showWinResult(stats),
+  onLoseResult: (dishIdx, stats) => hud.showLoseResult(dishIdx, { ...stats, remaining: lastRemaining }),
+});
+
+const chefAI = new ChefAIDirector(scene, chef, net, tongs, audio, aiManager, {
+  onPhaseChange: (phase) => hud.setPhase(phase),
+  onCrittersScooped: (caught) => {
+    audio.playCritterScooped();
+    const names = caught.map((c) => `${c.emoji}${c.name}`).slice(0, 2).join('、');
+    const suffix = caught.length > 2 ? ` 等 ${caught.length} 隻` : '';
+    hud.pushToast(`撈走 ${names}${suffix}！`);
+    lastRemaining = aiManager.getAliveCount();
+    if (gameState === 'PLAYING' && lastRemaining === 0) {
+      triggerWin();
+    }
+  },
+  onNearMiss: () => {
+    nearMisses++;
+    player.dashCooldown = Math.max(0, player.dashCooldown - 0.6);
+    audio.playNearMiss();
+    hud.pushToast(NEAR_MISS_QUOTES[nearMisses % NEAR_MISS_QUOTES.length], 'near');
+  },
+  onPlayerCaught: (_type, tool) => {
+    if (gameState !== 'PLAYING') return;
+    triggerLose(tool);
+  },
+});
+
+function resetEntities() {
+  cutscenes.reset();
+  chefAI.reset();
+  aiManager.reset();
+  dashRings.forEach((r) => scene.remove(r.mesh));
+  dashRings.length = 0;
+
+  player.pos.set(0, 0.65, 1.5);
+  player.vel.set(0, 0, 0);
+  player.facing = Math.PI;
+  player.dashTimer = 0;
+  player.dashCooldown = 0;
+  player.invulnTimer = 0;
+  playerModel.group.position.copy(player.pos);
+  playerModel.group.rotation.set(0, player.facing, 0);
+
+  elapsed = 0;
+  nearMisses = 0;
+  lastRemaining = TOTAL_AI_COUNT;
+  applyBaseCameraLayout();
+}
+
+function startGame() {
+  audio.unlock();
+  resetEntities();
+  gameState = 'PLAYING';
+  hud.showPlaying();
+  hud.setPhase(1);
+  hud.updateStats(TOTAL_AI_COUNT, 0, 0, 1);
+  chefAI.start();
+  audio.startBgm();
+}
+
+function triggerWin(skipIntro = false) {
+  gameState = 'WIN_CUTSCENE';
+  chefAI.stop();
+  hud.showCutsceneMode();
+  cutscenes.startWin({ elapsed, nearMisses }, skipIntro);
+}
+
+function triggerLose(tool = net, forcedDishIdx = null, skipIntro = false) {
+  lastRemaining = aiManager.getAliveCount();
+  gameState = 'LOSE_CUTSCENE';
+  chefAI.stop();
+  hud.showCutsceneMode();
+  cutscenes.startLose({ elapsed, nearMisses }, tool, forcedDishIdx, skipIntro);
+}
+
+function triggerDash() {
+  if (gameState !== 'PLAYING') return;
+  if (player.dashCooldown > 0 || player.dashTimer > 0) return;
+
+  const dir = getInputVector();
+  if (dir.lengthSq() > 0.01) {
+    player.dashDir.set(dir.x, 0, dir.y).normalize();
+  } else {
+    player.dashDir.set(Math.sin(player.facing), 0, Math.cos(player.facing)).normalize();
+  }
+  player.dashTimer = 0.24;
+  player.invulnTimer = 0.26;
+  player.dashCooldown = player.dashCooldownMax;
+  audio.playDash();
+  spawnDashBurst(player.pos.x, 0.2, player.pos.z);
+}
+
+// ===== Inputs: Keyboard + Mouse steering + Mobile Virtual Joystick =====
+const keys = new Set();
+let pointerActive = false;
+let lastMouseMoveTime = -10;
+const pointerNDC = new THREE.Vector2();
+const raycaster = new THREE.Raycaster();
+const swimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.65);
+const pointerWorld = new THREE.Vector3();
+
+let touchJoyId = null;
+const joyOrigin = new THREE.Vector2();
+const joyVec = new THREE.Vector2();
+
+window.addEventListener('keydown', (e) => {
+  const code = e.code;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
+    e.preventDefault();
+  }
+  keys.add(code);
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
+    pointerActive = false;
+  }
+  if (gameState === 'PLAYING' && (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight')) {
+    triggerDash();
+  } else if ((gameState === 'WIN_CUTSCENE' || gameState === 'LOSE_CUTSCENE') && (code === 'KeyR' || code === 'Space')) {
+    startGame();
+  } else if (gameState === 'TITLE' && code === 'Space') {
+    startGame();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse' && gameState === 'PLAYING') {
+    pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    pointerActive = true;
+    lastMouseMoveTime = time;
+  }
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && gameState === 'PLAYING') {
+    audio.unlock();
+    if (e.button === 2) {
+      triggerDash();
+    } else if (e.button === 0) {
+      pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      pointerActive = true;
+      lastMouseMoveTime = time;
+      // Clicking also gives quick dash feel!
+      triggerDash();
+    }
+  }
+});
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+canvas.addEventListener('touchstart', (e) => {
+  audio.unlock();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.clientX < window.innerWidth * 0.6 && touchJoyId === null && gameState === 'PLAYING') {
+      touchJoyId = t.identifier;
+      joyOrigin.set(t.clientX, t.clientY);
+      joyVec.set(0, 0);
+      hud.setJoystick(true, t.clientX, t.clientY, 0, 0);
+    }
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  if (touchJoyId === null) return;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.identifier === touchJoyId) {
+      const dx = t.clientX - joyOrigin.x;
+      const dy = t.clientY - joyOrigin.y;
+      const maxR = 46;
+      const len = Math.hypot(dx, dy);
+      const clamped = Math.min(maxR, len);
+      const nx = len > 1 ? (dx / len) * clamped : 0;
+      const ny = len > 1 ? (dy / len) * clamped : 0;
+      joyVec.set(nx / maxR, ny / maxR);
+      hud.setJoystick(true, joyOrigin.x, joyOrigin.y, nx, ny);
+    }
+  }
+}, { passive: false });
+
+const endTouch = (e) => {
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    if (e.changedTouches[i].identifier === touchJoyId) {
+      touchJoyId = null;
+      joyVec.set(0, 0);
+      hud.setJoystick(false);
+    }
+  }
+};
+canvas.addEventListener('touchend', endTouch);
+canvas.addEventListener('touchcancel', endTouch);
+
+function getInputVector() {
+  const v = new THREE.Vector2(0, 0);
+  if (keys.has('KeyW') || keys.has('ArrowUp')) v.y -= 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) v.y += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) v.x -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) v.x += 1;
+
+  if (v.lengthSq() > 0) {
+    return v.normalize();
+  }
+  if (touchJoyId !== null && joyVec.lengthSq() > 0.04) {
+    return joyVec.clone();
+  }
+  if (pointerActive && time - lastMouseMoveTime < 3.0) {
+    raycaster.setFromCamera(pointerNDC, camera);
+    if (raycaster.ray.intersectPlane(swimPlane, pointerWorld)) {
+      const dx = pointerWorld.x - player.pos.x;
+      const dz = pointerWorld.z - player.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.35) {
+        return new THREE.Vector2(dx / d, dz / d);
+      }
+    }
+  }
+  return v;
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  if (gameState !== 'WIN_CUTSCENE' && gameState !== 'LOSE_CUTSCENE') {
+    applyBaseCameraLayout();
+  } else {
+    camera.updateProjectionMatrix();
+  }
+});
+
+// Boot scene & check QA demo URL parameters
+resetEntities();
+const params = new URLSearchParams(window.location.search);
+const demoMode = params.get('demo');
+if (demoMode === 'win') {
+  elapsed = 56.4;
+  nearMisses = 7;
+  // Clear AI into basket look
+  aiManager.entities.forEach((e) => {
+    e.state = 'BASKET';
+    e.model.group.visible = false;
+  });
+  triggerWin(true);
+} else if (demoMode === 'lose') {
+  elapsed = 23.8;
+  nearMisses = 3;
+  lastRemaining = 11;
+  const dishParam = Number(params.get('dish') ?? 0);
+  const dishIdx = Number.isFinite(dishParam) ? Math.max(0, Math.min(2, dishParam)) : 0;
+  triggerLose(net, dishIdx, true);
+}
+
+// Main Animation Loop
+let lastNow = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+  lastNow = now;
+  time += dt;
+
+  tank.update(dt, time);
+
+  // Dash burst rings update
+  for (let i = dashRings.length - 1; i >= 0; i--) {
+    const r = dashRings[i];
+    r.t += dt;
+    const p = r.t / 0.35;
+    r.mesh.scale.setScalar(1 + p * 2.2);
+    r.mesh.material.opacity = Math.max(0, (1 - p) * 0.9);
+    if (p >= 1) {
+      scene.remove(r.mesh);
+      dashRings.splice(i, 1);
+    }
+  }
+
+  if (gameState === 'TITLE') {
+    // Living seafood tank preview behind title card!
+    aiManager.update(dt, time, [], new Set());
+    const px = Math.sin(time * 0.65) * 3.1;
+    const pz = 1.15 + Math.cos(time * 0.85) * 1.2;
+    const vx = Math.cos(time * 0.65) * 3.1 * 0.65;
+    const vz = -Math.sin(time * 0.85) * 1.2 * 0.85;
+    playerModel.group.position.set(px, 0.72 + Math.sin(time * 2.6) * 0.14, pz);
+    playerModel.group.rotation.y = Math.atan2(vx, vz);
+    playerModel.anim.update(dt, time, { speed: Math.hypot(vx, vz) });
+
+    chef.setMood(1, Math.sin(time * 1.8) > 0.92 ? 0.8 : 0);
+    chef.parts.bodyRoot.position.y = Math.sin(time * 2.2) * 0.08;
+    chef.parts.headPivot.rotation.y = Math.sin(time * 0.65) * 0.28;
+    camera.position.x = Math.sin(time * 0.32) * 0.5;
+    camera.lookAt(0, 3.15, -2.6);
+  } else if (gameState === 'PLAYING') {
+    elapsed += dt;
+
+    // Player movement + dash physics
+    player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+    player.invulnTimer = Math.max(0, player.invulnTimer - dt);
+
+    if (player.dashTimer > 0) {
+      player.dashTimer -= dt;
+      player.vel.copy(player.dashDir).multiplyScalar(player.baseSpeed * 2.8);
+      if (Math.random() < 0.45) {
+        spawnDashBurst(player.pos.x, 0.18, player.pos.z);
+      }
+    } else {
+      const inp = getInputVector();
+      const targetVx = inp.x * player.baseSpeed;
+      const targetVz = inp.y * player.baseSpeed;
+      const accel = inp.lengthSq() > 0.01 ? 14 : 9.5;
+      player.vel.x = THREE.MathUtils.lerp(player.vel.x, targetVx, Math.min(1, accel * dt));
+      player.vel.z = THREE.MathUtils.lerp(player.vel.z, targetVz, Math.min(1, accel * dt));
+    }
+
+    player.pos.x += player.vel.x * dt;
+    player.pos.z += player.vel.z * dt;
+    player.pos.x = Math.max(-TANK.PLAY_X + 0.45, Math.min(TANK.PLAY_X - 0.45, player.pos.x));
+    player.pos.z = Math.max(-TANK.PLAY_Z + 0.45, Math.min(TANK.PLAY_Z - 0.45, player.pos.z));
+
+    const speed = Math.hypot(player.vel.x, player.vel.z);
+    if (speed > 0.25) {
+      const targetAngle = Math.atan2(player.vel.x, player.vel.z);
+      let diff = targetAngle - player.facing;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      player.facing += diff * Math.min(1, dt * 13);
+    }
+
+    const activeWarnings = chefAI.getActiveWarnings();
+    let inDanger = false;
+    for (let i = 0; i < activeWarnings.length; i++) {
+      const w = activeWarnings[i];
+      if (w.type === 'sweep') {
+        if (Math.abs(player.pos.z - w.laneZ) < w.halfDepth) inDanger = true;
+      } else if (Math.hypot(player.pos.x - w.x, player.pos.z - w.z) < w.radius + 0.4) {
+        inDanger = true;
+      }
+    }
+
+    playerModel.group.position.set(
+      player.pos.x,
+      0.65 + (player.dashTimer > 0 ? 0.35 : Math.sin(time * 3.8) * 0.1),
+      player.pos.z
+    );
+    playerModel.group.rotation.y = player.facing;
+    playerModel.anim.update(dt, time, {
+      speed,
+      isDashing: player.dashTimer > 0,
+      isPanicked: inDanger,
+    });
+
+    aiManager.update(dt, time, activeWarnings, chefAI.getTargetedIds());
+    chefAI.update(dt, time, player);
+
+    // Subtle dynamic camera follow for extra depth & punch
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const baseZ = aspect < 0.85 ? 18.8 : 15.2;
+    const baseY = aspect < 0.85 ? 10.6 : 9.2;
+    camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.pos.x * 0.14, dt * 4);
+    camera.position.y = THREE.MathUtils.lerp(camera.position.y, baseY, dt * 4);
+    camera.position.z = THREE.MathUtils.lerp(camera.position.z, baseZ + player.pos.z * 0.1, dt * 4);
+    camera.lookAt(player.pos.x * 0.1, 3.15, -2.6);
+
+    const remaining = aiManager.getAliveCount();
+    const dashReadyRatio = 1 - player.dashCooldown / player.dashCooldownMax;
+    hud.updateStats(remaining, elapsed, nearMisses, dashReadyRatio);
+
+    if (remaining === 0 && gameState === 'PLAYING') {
+      triggerWin();
+    }
+  } else if (gameState === 'WIN_CUTSCENE' || gameState === 'LOSE_CUTSCENE') {
+    aiManager.update(dt, time, [], new Set());
+    cutscenes.update(dt, time);
+  }
+
+  renderer.render(scene, camera);
+}
+
+requestAnimationFrame(animate);
